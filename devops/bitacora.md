@@ -267,4 +267,147 @@ Stack tecnológico:
 | Dificultad o bloqueo | Los secretos están en el historial de git: además de reemplazarlos hay que rotarlos. El contrato con M3 no se puede validar contra el repositorio de la cátedra |
 | Siguiente acción | Abrir el PR en G04, pedirle a G04 que rote los secretos y armar el segundo PR con E2E y Docker |
 
+### 28/11/2026 - E2E y Docker en G04: el despacho no podía asignar
+
+- Se aplicó por primera vez el esquema de Prisma de G04 sobre un MySQL real (`prisma db push`): se
+  crearon las 8 tablas sin errores.
+- Se armaron los mocks que faltaban para levantar G04 completo: M3 (envío de ofertas y datos del
+  conductor, contrato acordado en el consorcio A), M4 (estimación de ruta y reserva), M6 (creación
+  del viaje) y M7 (tarifa), según los contratos oficiales donde existen. Los mocks son los mismos
+  archivos en los dos repositorios; también se corrigieron los de M4, que exigían un encabezado
+  `X-Request-Id` que el contrato oficial declara opcional.
+- Se escribió el E2E de G04 con k6: solicitud inmediata (las mismas verificaciones que en G13),
+  despacho (candidatos de M4, reserva en M4 y ofertas por M3), asignación única con dos
+  aceptaciones simultáneas (RNF-08), sin disponibilidad y cancelación previa.
+- **Hallazgo:** el E2E encontró un error de la app que los tests unitarios no detectan. La
+  solicitud nunca pasa de `pendiente` a `buscando` cuando empieza el despacho: la función que lo
+  hace existe (`solicitudes.iniciarBusqueda`, `src/main.js:177-181`) pero `iniciarDespacho`
+  (`src/ofertas/despacho.js`) nunca la llama. Como aceptar exige que la solicitud esté en
+  `buscando`, **ninguna aceptación puede asignar un conductor** (las dos reciben 409) y la búsqueda
+  sin candidatos tampoco puede cerrar en `sin_disponibilidad`. La función existe desde el 23/11 y
+  nunca se llamó: no es una regresión.
+- Para confirmar que el E2E está bien escrito, se corrió contra una copia descartable de la app con
+  esa llamada agregada (solo dentro de un contenedor local, sin tocar el repositorio): pasaron las
+  35 verificaciones.
+- Se agregó un `Dockerfile` en dos etapas (usuario sin privilegios y `HEALTHCHECK` sobre `/health`)
+  y los jobs `e2e` y `docker` al CI, con lo que el workflow de G04 queda con los mismos seis jobs
+  que el de G13. La imagen se probó localmente: queda sana y el E2E da el mismo resultado contra
+  ella.
+- Antes de abrir el PR, GitHub marcó conflictos con `main`: entre el 27 y el 28/11 G04 había
+  mergeado varios cambios. Arregló su suite de tests en paralelo y agregó su propio `npm test`
+  (commit `2098401`). También corrigió el error del despacho por su cuenta, antes de que se le
+  informara (commit `050ebda`), y movió la consulta de ofertas a `/api/v1`.
+- Se incorporó `main` a las dos branches de DevOps (merge, sin reescribir historia). En los tests
+  y en `package.json` se adoptaron las versiones de G04 y se descartaron las de DevOps. El job
+  `unit-tests` corre los mismos archivos que su `npm test`.
+- Más tarde G04 borró `ClienteM8.js` y su test (commit `139ee82`): era código sin uso. Se aceptó el
+  borrado en lugar del renombre, así que **el PR #1 ya no modifica código de G04**: solo agrega
+  `devops/` y `.github/`. Con el `main` actualizado pasan los 207 tests.
+- Contra el código actual de G04, el E2E pasa completo (35/35): queda confirmado con MySQL real
+  que el arreglo funciona, incluida la asignación única con dos aceptaciones simultáneas. El
+  adaptador de k6 se actualizó a la ruta nueva de ofertas. La ruta vieja
+  (`GET /solicitudes/{id}/ofertas`) quedó respondiendo siempre 403; el frontend no la usa.
+- gitleaks encontró en el proyecto de investigación que G04 subió al repositorio 2 falsos positivos
+  (el encabezado `Sec-WebSocket-Key`, un valor aleatorio del protocolo WebSocket), que se excluyeron.
+- Al actualizar el PR #1, el Quality Gate de SAST falló con 13 alertas altas, todas de la regla
+  `js/missing-rate-limiting` y todas en `INVESTIGACIÓN/` (servicios `asientos` y `funciones` del
+  proyecto de investigación). En `src/`, el código de M5, no hubo ninguna alta ni crítica: M5 ya
+  limita la cantidad de pedidos con `express-rate-limit`. Se excluyó `INVESTIGACIÓN/` del análisis de
+  CodeQL, porque el SAST cubre el módulo M5 y no otro trabajo práctico subido al mismo repositorio.
+  gitleaks la sigue revisando.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Completar el CI de G04 con E2E y Docker |
+| Decisiones/acuerdos | El E2E verifica el comportamiento correcto aunque falle: el error de despacho es de lógica funcional y lo corrige G04 (lo hizo el mismo día, en `050ebda`). Ante el conflicto con `main` se adoptan los tests de G04, que son los dueños. El SAST analiza solo el código de M5 (`INVESTIGACIÓN/` excluida de CodeQL). Mocks y scripts compartidos idénticos en los dos repositorios |
+| Repositorio/issue/PR | G04, PR #2 (https://github.com/FRRe-DS/2026-04-TPI/pull/2), branch `devops/e2e`, y PR #1 actualizado con `main` (commit `50dbf2e`). G13, PR #14 (branch `devops/ci`): mocks y script de tokens actualizados |
+| Evidencia | E2E local de G04 antes del arreglo: 25/29 (las 4 que fallan son las del error de despacho); con la llamada agregada en una copia descartable: 35/35; contra el `main` actual de G04 (`990310f`): 35/35, también contra la imagen Docker. Tests de G04 con `main` incorporado: 207/207. CI del PR #2 (https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46178238076): `build`, `unit-tests`, `e2e`, `sast` y `docker` en verde; `secrets` en rojo por los secretos de G04. CI del PR #1 actualizado (https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46177727061): `sast` en verde con `INVESTIGACIÓN/` excluida. E2E de G13 con los mocks compartidos: 45/45. Imagen de G04: `healthy`, usuario `node` |
+| Resultado | CI de G04 con los seis jobs y el E2E en verde. El error de despacho quedó detectado, localizado y corregido |
+| Dificultad o bloqueo | Cambios de G04 en paralelo generaron conflictos con los PR abiertos. La imagen pesa ~800 MB porque el CLI de Prisma queda instalado: hay que achicarla antes del despliegue |
+| Siguiente acción | Que G04 rote los secretos y mergee los PR #1 y #2; avisarle de la ruta vieja de ofertas |
+
+### 28/11/2026 - Cuenta de Grafana Cloud y contrato DevOps de M5
+
+- Se creó la cuenta de Grafana Cloud en el plan gratuito, con el stack en la región
+  `prod-sa-east-1` (São Paulo). Según la página oficial de precios (consultada el 28/11), el plan
+  gratuito no vence ni pide tarjeta, e incluye 10.000 series de métricas activas, 50 GB/mes de logs,
+  50 GB/mes de trazas, 3 usuarios y **14 días de retención**. Por la retención, las evidencias del
+  tablero y de las pruebas de carga se van a exportar apenas se generen.
+- Se obtuvieron el endpoint OTLP (`https://otlp-gateway-prod-sa-east-1.grafana.net/otlp`) y la
+  credencial de envío, que se guarda como secret de GitHub Actions en los dos repositorios, nunca en
+  el código.
+- Se redactó el contrato DevOps de M5 (versión 1), que fija para G04 y G13: la identidad del servicio
+  en OpenTelemetry, las variables de entorno, las rutas de salud, los nombres y atributos de las
+  métricas técnicas y de negocio, las trazas, los campos de log y los estados normalizados.
+- Decisiones del contrato:
+  - Un `service.name` por implementación (`m5-g04` y `m5-g13`), porque Grafana Cloud arma la
+    etiqueta `job` con él y así también las métricas técnicas se filtran por implementación.
+  - El atributo `m5.impl` en todas las métricas de negocio.
+  - Ningún id ni coordenada como atributo de métrica: los ids van en trazas y logs.
+  - Las tres métricas propias: tiempo hasta la asignación, solicitudes cerradas por resultado (más las
+    creadas) y ofertas finalizadas por resultado.
+- G13 ya registra las tres métricas en su código, pero sin el SDK configurado no se exportan, y en
+  `m5.solicitudes.cerradas` usa el atributo `estado` en lugar de `resultado`. G04 todavía no registra
+  ninguna.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Tener la plataforma de observabilidad y un contrato común antes de instrumentar |
+| Decisiones/acuerdos | Grafana Cloud Free como plataforma, en São Paulo. Contrato v1: un `service.name` por implementación, `m5.impl` en las métricas de negocio, ids solo en trazas y logs. Validación local y en el CI con `grafana/otel-lgtm`, sin depender de la cuenta |
+| Repositorio/issue/PR | Contrato en `devops/contrato-devops-m5.md` de los dos repositorios (G04: PR #2; G13: PR #14) |
+| Evidencia | Página oficial de precios de Grafana Cloud (28/11). Stack creado en `prod-sa-east-1` |
+| Resultado | Plataforma lista y contrato redactado |
+| Dificultad o bloqueo | Retención de 14 días en el plan gratuito |
+| Siguiente acción | Instrumentar G13 (configuración del SDK y autoinstrumentación) y G04; pasarles a los grupos la guía de las métricas de negocio |
+
+### 28/11/2026 - OpenTelemetry en G13
+
+- Se instrumentó G13 **sin cambiar su código**: el `Dockerfile` arranca la app con
+  `opentelemetry-instrument`, que configura el SDK y autoinstrumenta FastAPI, SQLAlchemy, httpx y
+  logging. Se agregaron a `requirements.txt` las instrumentaciones necesarias, con versiones
+  compatibles con la `opentelemetry-api` 1.45.1 que el grupo ya tenía fijada, y los valores por
+  defecto del contrato como variables de entorno.
+- Se probó localmente contra `grafana/otel-lgtm` (Grafana, Prometheus, Tempo y Loki en un
+  contenedor) mientras corría el E2E:
+  - **Métricas:** llegan con la etiqueta `job="m5/m5-g13"`, como prevé el contrato. Salen las de
+    requests por endpoint con su latencia, las llamadas a los otros módulos y la CPU y memoria del
+    proceso. Cada request del E2E se contó exactamente una vez: la instrumentación que el grupo ya
+    tenía en el código no duplica.
+  - **Trazas:** la creación de una solicitud queda como una traza de 24 spans, con la clave de
+    idempotencia, el token de M1, el estado de cuenta en M2, los INSERT, el aviso a M8 y la búsqueda
+    en segundo plano en M4.
+  - **Logs:** llegan a Loki con su `trace_id`, así que se puede ir de un log a su traza.
+- Se agregó al job `e2e` del CI: la app corre con telemetría hacia un `otel-lgtm` del propio job, y
+  un script nuevo (`devops/ci/verificar_telemetria.py`) falla si no llegan métricas, trazas o logs.
+- Se agregó `devops/otel/compose.yaml`, que se suma al compose del grupo sin modificarlo, para ver la
+  telemetría en local o mandarla a Grafana Cloud.
+- G13 mergeó el PR #14 del CI (`61929d8`) y, por su cuenta, agregó la métrica
+  `m5.solicitudes.creadas` para la solicitud inmediata (PR #15). Con la instrumentación nueva, esa
+  métrica llega a `otel-lgtm` con `origen="inmediata"`, `tipo_vehiculo="auto"` y `m5_impl="G13"`: es
+  la primera métrica propia del módulo funcionando de punta a punta. La repetición idempotente del E2E
+  no se cuenta, como corresponde.
+- Hallazgos para G13:
+  - De las métricas de negocio, se registran las ofertas vencidas y las solicitudes creadas
+    (inmediatas); faltan el tiempo hasta la asignación, las solicitudes cerradas y las creadas desde
+    una reserva.
+  - En `m5.solicitudes.cerradas` usan el atributo `estado` en lugar de `resultado`.
+  - La librería `httpx` loguea en nivel INFO la URL completa de cada llamada, y la búsqueda en M4
+    lleva las coordenadas del cliente en la URL. El contrato de M4 y RNF-19 piden no registrarlas.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G13) |
+| Objetivo | Tener OpenTelemetry funcionando en G13 y verificado en el CI |
+| Decisiones/acuerdos | Autoinstrumentación con `opentelemetry-instrument` en lugar de configurar el SDK en el código. Verificación en el CI contra `otel-lgtm`, sin depender de Grafana Cloud. Las métricas de negocio y el ajuste de logs quedan del lado del grupo, según el contrato |
+| Repositorio/issue/PR | G13, branch `devops/otel` (PR a abrir). PR #14 del CI mergeado en `main` (`61929d8`) |
+| Evidencia | Local, con el `main` actual de G13: E2E 45/45 con la app instrumentada; en `otel-lgtm`, 24 requests medidos, 9 llamadas a otros módulos, trazas, 9 logs con `trace_id` y `m5_solicitudes_creadas_total` = 1. Tests unitarios: los mismos que en `main` (43/69; las 26 fallas son de RF-5.5, cuyos tests ya se adaptaron pero el código todavía no se mergeó) |
+| Resultado | Métricas técnicas, trazas y logs de G13 funcionando y verificados automáticamente |
+| Dificultad o bloqueo | Las métricas de negocio dependen de que G13 las conecte en su código |
+| Siguiente acción | Abrir el PR de OpenTelemetry en G13, pasarle al grupo los pendientes, mandar datos a Grafana Cloud para el tablero preliminar e instrumentar G04 |
+
 ## Carga y cierre
