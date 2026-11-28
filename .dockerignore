@@ -7,6 +7,7 @@ node_modules
 front
 docs
 devops
+!devops/otel/telemetria.cjs
 tests
 *.md
 INVESTIGACIÓN
