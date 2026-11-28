@@ -443,10 +443,32 @@ Stack tecnológico:
 | Módulo | M5 (G04) |
 | Objetivo | Tener OpenTelemetry funcionando en G04 con el mismo contrato que G13 |
 | Decisiones/acuerdos | Archivo de arranque propio en `devops/otel/` en lugar del arranque automático, para sumar `host-metrics` sin tocar `src/`. Recorte de spans de poco valor para que las trazas se puedan leer y no consuman la cuota bajo carga. Las métricas de negocio quedan del lado de G04, según el contrato |
-| Repositorio/issue/PR | G04, branch `devops/otel` (PR a abrir) |
-| Evidencia | Local, con la imagen: E2E 35/35; en `otel-lgtm`, 35 requests medidos, 83 llamadas a otros módulos, CPU y memoria, trazas y 37 logs con `trace_id`. Trazas de las dos aceptaciones simultáneas: commit (57 spans, 200) y rollback (17 spans, 409). Tests unitarios: 207/207 |
+| Repositorio/issue/PR | G04, PR #3 (https://github.com/FRRe-DS/2026-04-TPI/pull/3), branch `devops/otel` |
+| Evidencia | Local, con la imagen: E2E 35/35; en `otel-lgtm`, 35 requests medidos, 83 llamadas a otros módulos, CPU y memoria, trazas y 37 logs con `trace_id`. Trazas de las dos aceptaciones simultáneas: commit (57 spans, 200) y rollback (17 spans, 409). Tests unitarios: 207/207. CI del PR #3 (https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46200306707): `build`, `unit-tests`, `e2e` (con la verificación de telemetría), `sast` y `docker` en verde; `secrets` en rojo por los secretos de G04 |
 | Resultado | G04 y G13 exportan las mismas señales con el mismo contrato: el tablero puede comparar las dos implementaciones |
 | Dificultad o bloqueo | G04 todavía no registra ninguna métrica de negocio |
-| Siguiente acción | Abrir el PR de OpenTelemetry en G04; pasarle a G04 la guía de las métricas de negocio; mandar datos a Grafana Cloud y armar el tablero preliminar |
+| Siguiente acción | Que G04 mergee los PR #1, #2 y #3 y registre las métricas de negocio; mandar datos a Grafana Cloud y armar el tablero preliminar |
+
+### 28/11/2026 - Acuerdo con los grupos: DevOps mergea sus propios PR
+
+- Un integrante de G04 y uno de G13 autorizaron al equipo DevOps a mergear sus propios PR en los
+  repositorios de cada grupo, sin esperar la revisión. Los grupos revisan los cambios en el
+  historial.
+- Los cambios de DevOps se siguen haciendo por branch y PR, para mantener la trazabilidad. Lo que
+  toque la lógica funcional de los grupos se sigue coordinando con ellos.
+- Se les envió a los dos grupos la lista de pendientes de su lado (métricas de negocio, logs,
+  secretos y merges pendientes).
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Destrabar la integración de los PR de DevOps |
+| Decisiones/acuerdos | DevOps mergea sus PR en G04 y G13; los grupos revisan en el historial |
+| Repositorio/issue/PR | — |
+| Evidencia | Mensajes de los integrantes de G04 y G13 (capturas de WhatsApp del 28/11) |
+| Resultado | Los PR de DevOps ya no dependen de la revisión de los grupos para entrar en `main` |
+| Dificultad o bloqueo | — |
+| Siguiente acción | Mergear los PR pendientes (G04: #1, #2 y #3; G13: #16) |
 
 ## Carga y cierre
