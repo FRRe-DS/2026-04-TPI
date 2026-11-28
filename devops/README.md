@@ -18,13 +18,15 @@ devops/
 │   ├── junit_summary.py       resumen de tests (JUnit) en la página de la ejecución (igual en G13)
 │   ├── sarif_gate.py          Quality Gate de SAST sobre los resultados de CodeQL (igual en G13)
 │   ├── m1_tokens_prueba.py    reemplazo de Keycloak en el CI: clave y tokens de prueba (igual en G13)
-│   └── gitleaks.toml          reglas de gitleaks + falsos positivos revisados a mano
+│   ├── gitleaks.toml          reglas de gitleaks + falsos positivos revisados a mano
+│   └── verificar_telemetria.py  verifica que métricas, trazas y logs lleguen a otel-lgtm (igual en G13)
 ├── k6/
 │   ├── e2e.js                 flujo E2E de G04
 │   └── lib/
 │       ├── api.js             adaptador de la API de G04
 │       └── mocks.js           consultas al mock para verificar las llamadas a otros módulos (igual en G13)
-└── mocks/mappings/            mocks de los módulos dependientes (WireMock), iguales en G13
+├── mocks/mappings/            mocks de los módulos dependientes (WireMock), iguales en G13
+└── otel/telemetria.cjs        arranque de OpenTelemetry (se carga antes que la app)
 ```
 
 ## Pipeline (`ci.yml`)
@@ -36,7 +38,7 @@ Se ejecuta al **abrir o actualizar un PR hacia `main`**, en cada **push a `main`
 |---|---|---|
 | `build` | `npm ci`, cliente de Prisma, sintaxis de `src/` y que `src/main.js` cargue | Bloquea `unit-tests`, `e2e` y `docker` |
 | `unit-tests` | `node --test` (fakes en memoria, como hoy). Publica el resumen y el reporte JUnit | Falla si algún test falla |
-| `e2e` | La app con **MySQL 8.4 real** (esquema aplicado con `prisma db push`) y **mocks de M1, M2, M3, M4, M6, M7 y M8**, recorrida con **k6** | Falla si alguna verificación falla |
+| `e2e` | La app con **MySQL 8.4 real** (esquema aplicado con `prisma db push`) y **mocks de M1, M2, M3, M4, M6, M7 y M8**, recorrida con **k6**. Además verifica que la telemetría (métricas, trazas y logs) llegue a **otel-lgtm** | Falla si alguna verificación falla o si falta alguna señal |
 | `sast` | **CodeQL** (`javascript-typescript`, `security-extended`) + Quality Gate | Falla con alertas **altas o críticas** |
 | `secrets` | **gitleaks** sobre el árbol actual y los commits nuevos | Falla si encuentra un secreto |
 | `docker` | Build de la imagen con el `Dockerfile` (no se publica) | Falla si no construye |
@@ -101,6 +103,41 @@ G04 y G13; cada implementación usa los que necesita.
 Los tokens (cliente, cliente sin rol y servicio de M3 con `m5:offers:respond`) los firma
 `devops/ci/m1_tokens_prueba.py` con una clave RSA que se genera en cada corrida. El
 `INTERNAL_API_TOKEN` también se genera en cada corrida: no hay secretos en el repo.
+
+### Telemetría (OpenTelemetry)
+
+Según `devops/contrato-devops-m5.md`. **No requiere cambios en `src/`:** `devops/otel/telemetria.cjs`
+se carga antes que la app (`node --require`), configura el SDK y autoinstrumenta HTTP/Express,
+`fetch` (las llamadas a los otros módulos), Prisma, pino y amqplib. Con eso salen:
+
+- **Métricas:** requests por endpoint con su latencia (`http.server.request.duration`), llamadas a
+  M1, M2, M3, M4, M6, M7 y M8 (`http.client.request.duration`), CPU y memoria del proceso, y métricas
+  del runtime de Node (event loop, heap).
+- **Trazas:** cada request con sus consultas SQL y transacciones de Prisma y sus llamadas a otros
+  módulos. Por ejemplo, en dos aceptaciones simultáneas se ve cómo una hace commit y crea el viaje en
+  M6 y la otra hace rollback y responde 409.
+- **Logs:** los logs JSON de pino llevan `trace_id` y `span_id`, y también se exportan por OTLP.
+
+La configuración va por variables de entorno (valores por defecto en el `Dockerfile`). El destino se
+pasa al contenedor: `OTEL_EXPORTER_OTLP_ENDPOINT` y, para Grafana Cloud, `OTEL_EXPORTER_OTLP_HEADERS`
+(secret). `OTEL_SDK_DISABLED=true` la apaga.
+
+Para verla en local, con las variables de "Correr el E2E localmente":
+
+```bash
+docker run -d --name lgtm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm:0.41.2
+export OTEL_SERVICE_NAME=m5-g04 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+       OTEL_RESOURCE_ATTRIBUTES=service.namespace=m5,service.version=dev,deployment.environment.name=local,m5.impl=G04 \
+       OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SEMCONV_STABILITY_OPT_IN=http \
+       OTEL_TRACES_EXPORTER=otlp OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp
+node --require ./devops/otel/telemetria.cjs src/main.js
+# Grafana en http://localhost:3000 (Explore o Drilldown)
+```
+
+**Pendiente del lado de G04** (ver el contrato, §4.2 y §6): registrar las métricas de negocio
+(`m5.solicitud.tiempo_asignacion`, `m5.solicitudes.creadas`, `m5.solicitudes.cerradas` y
+`m5.ofertas.finalizadas`) con `@opentelemetry/api`, que ya queda instalado, y renombrar los campos
+de log (`reqId` → `request_id`, etc.).
 
 ### Imagen Docker
 

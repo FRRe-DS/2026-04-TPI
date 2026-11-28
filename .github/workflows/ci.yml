@@ -5,7 +5,8 @@
 #
 #   build      instala dependencias, genera el cliente de Prisma y verifica que la app carga
 #   unit-tests node --test (fakes en memoria, como hoy) con reporte JUnit en el resumen
-#   e2e        app + MySQL real + mocks de M1, M2, M3, M4, M6, M7 y M8 (WireMock), flujo con k6
+#   e2e        app + MySQL real + mocks de M1, M2, M3, M4, M6, M7 y M8 (WireMock), flujo con k6;
+#              la app exporta su telemetría (OpenTelemetry) a otel-lgtm y se verifica que llegue
 #   sast       CodeQL + Quality Gate (bloquean alertas altas y críticas)
 #   secrets    gitleaks sobre el árbol actual y los commits nuevos
 #   docker     build de la imagen (sin publicar)
@@ -35,6 +36,7 @@ env:
   PYTHON_VERSION: "3.12" # solo para los scripts de devops/ci
   K6_VERSION: "2.4.0"
   WIREMOCK_IMAGE: wiremock/wiremock:3.13.2
+  LGTM_IMAGE: grafana/otel-lgtm:0.41.2
   GITLEAKS_VERSION: "8.30.1"
 
 jobs:
@@ -152,6 +154,17 @@ jobs:
       M8_URL: http://127.0.0.1:8089
       M9_URL: http://127.0.0.1:8089
       BASE_URL: http://127.0.0.1:3001
+      # OpenTelemetry según devops/contrato-devops-m5.md (los mismos valores que el Dockerfile,
+      # porque acá la app corre desde el código). Destino: otel-lgtm, local al job.
+      OTEL_SERVICE_NAME: m5-g04
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=m5,service.version=${{ github.sha }},deployment.environment.name=ci,m5.impl=G04
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_METRIC_EXPORT_INTERVAL: "5000" # más corto que en producción, para verificar rápido
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
     steps:
       - uses: actions/checkout@v7
 
@@ -190,10 +203,15 @@ jobs:
       - name: Crear el esquema en MySQL (prisma db push)
         run: npm run db:push
 
-      - name: Levantar M5
+      - name: Levantar observabilidad (otel-lgtm - Grafana, Prometheus, Tempo y Loki)
+        run: |
+          docker run -d --name lgtm -p 3000:3000 -p 3200:3200 -p 4318:4318 -p 9090:9090 "$LGTM_IMAGE"
+          timeout 120 bash -c 'until curl -fsS http://127.0.0.1:3000/api/health >/dev/null; do sleep 2; done'
+
+      - name: Levantar M5 (con devops/otel/telemetria.cjs, como en el Dockerfile)
         run: |
           mkdir -p reports
-          nohup node src/main.js > reports/m5.log 2>&1 &
+          nohup node --require ./devops/otel/telemetria.cjs src/main.js > reports/m5.log 2>&1 &
           timeout 60 bash -c 'until curl -fsS "$BASE_URL/health/ready" >/dev/null; do sleep 1; done'
 
       - uses: grafana/setup-k6-action@v1
@@ -203,11 +221,16 @@ jobs:
       - name: E2E con k6
         run: k6 run --summary-export=reports/k6-e2e-summary.json devops/k6/e2e.js
 
+      - name: Verificar telemetría (métricas, trazas y logs en otel-lgtm)
+        if: ${{ !cancelled() }}
+        run: python devops/ci/verificar_telemetria.py --servicio "$OTEL_SERVICE_NAME"
+
       - name: Logs de M5 y de los mocks
         if: ${{ failure() }}
         run: |
           echo "::group::M5"; cat reports/m5.log; echo "::endgroup::"
           echo "::group::Mocks"; docker logs mocks; echo "::endgroup::"
+          echo "::group::otel-lgtm"; docker logs lgtm 2>&1 | tail -100; echo "::endgroup::"
           echo "::group::Requests sin mapping en los mocks"
           curl -fsS "$MOCKS_URL/__admin/requests/unmatched" || true
           echo "::endgroup::"

@@ -404,10 +404,49 @@ Stack tecnológico:
 | Módulo | M5 (G13) |
 | Objetivo | Tener OpenTelemetry funcionando en G13 y verificado en el CI |
 | Decisiones/acuerdos | Autoinstrumentación con `opentelemetry-instrument` en lugar de configurar el SDK en el código. Verificación en el CI contra `otel-lgtm`, sin depender de Grafana Cloud. Las métricas de negocio y el ajuste de logs quedan del lado del grupo, según el contrato |
-| Repositorio/issue/PR | G13, branch `devops/otel` (PR a abrir). PR #14 del CI mergeado en `main` (`61929d8`) |
-| Evidencia | Local, con el `main` actual de G13: E2E 45/45 con la app instrumentada; en `otel-lgtm`, 24 requests medidos, 9 llamadas a otros módulos, trazas, 9 logs con `trace_id` y `m5_solicitudes_creadas_total` = 1. Tests unitarios: los mismos que en `main` (43/69; las 26 fallas son de RF-5.5, cuyos tests ya se adaptaron pero el código todavía no se mergeó) |
+| Repositorio/issue/PR | G13, PR #16 (https://github.com/FRRe-DS/2026-13-TPI/pull/16), branch `devops/otel`. PR #14 del CI mergeado en `main` (`61929d8`) |
+| Evidencia | Local, con el `main` actual de G13: E2E 45/45 con la app instrumentada; en `otel-lgtm`, 24 requests medidos, 9 llamadas a otros módulos, trazas, 9 logs con `trace_id` y `m5_solicitudes_creadas_total` = 1. Tests unitarios: los mismos que en `main` (43/69; las 26 fallas son de RF-5.5, cuyos tests ya se adaptaron pero el código todavía no se mergeó). CI del PR #16 (https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46192592687): `build`, `e2e` (con la verificación de telemetría), `sast`, `secrets` y `docker` en verde; `unit-tests` en rojo por esas 26 fallas |
 | Resultado | Métricas técnicas, trazas y logs de G13 funcionando y verificados automáticamente |
 | Dificultad o bloqueo | Las métricas de negocio dependen de que G13 las conecte en su código |
-| Siguiente acción | Abrir el PR de OpenTelemetry en G13, pasarle al grupo los pendientes, mandar datos a Grafana Cloud para el tablero preliminar e instrumentar G04 |
+| Siguiente acción | Que G13 mergee el PR #16 y complete las métricas de negocio; mandar datos a Grafana Cloud para el tablero preliminar; instrumentar G04 |
+
+### 28/11/2026 - OpenTelemetry en G04
+
+- Se instrumentó G04 **sin cambiar `src/`**: un archivo de arranque (`devops/otel/telemetria.cjs`) se
+  carga antes que la app con `node --require`, configura el SDK y autoinstrumenta HTTP/Express,
+  `fetch` (las llamadas a los otros módulos), Prisma, pino y amqplib. Se agregó también
+  `host-metrics`, para que CPU y memoria salgan con los mismos nombres OpenTelemetry que en G13. El
+  `Dockerfile` arranca con ese archivo y trae los valores por defecto del contrato.
+- Se probó con la imagen contra `grafana/otel-lgtm` mientras corría el E2E (35/35):
+  - **Métricas:** llegan con `job="m5/m5-g04"`: requests por endpoint (con las rutas como plantilla,
+    por ejemplo `:offerId`), llamadas a los otros módulos, CPU, memoria y el runtime de Node.
+  - **Trazas:** al principio tenían 104 spans por request, casi todos de cada middleware de Express
+    y de pasos internos de Prisma. Se recortaron a lo útil (manejadores, transacciones y consultas
+    SQL) y quedaron en 57, sin perder información.
+  - **Logs:** los logs JSON de pino llevan `trace_id` y `span_id`, y también llegan a Loki.
+- **Evidencia de la asignación única (RNF-08) en las trazas:** en las dos aceptaciones simultáneas
+  del E2E se ve cómo funciona. La que gana abre la transacción y su `UPDATE` condicional la asigna;
+  después hace commit, pide el vehículo a M3, crea el viaje en M6, encola los eventos para M8 y
+  libera a los conductores en M4. La que pierde abre la transacción, su `UPDATE` no encuentra la
+  solicitud en `buscando`, hace **rollback** y responde 409.
+- Diferencia entre lenguajes: Node publica CPU y memoria sin unidad, así que en Prometheus quedan sin
+  los sufijos `_ratio` y `_bytes` que tienen en G13. El nombre OpenTelemetry es el mismo; las
+  consultas del tablero y el script de verificación aceptan las dos formas. Quedó documentado en el
+  contrato, que ahora tiene todos los puntos verificados en los dos lenguajes.
+- Se agregó la verificación de telemetría al job `e2e` de G04, con el mismo script que en G13.
+- En una de 16 corridas falló un test unitario de G04 que no se pudo reproducir: hay un test
+  inestable en su suite, con muy baja frecuencia.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Tener OpenTelemetry funcionando en G04 con el mismo contrato que G13 |
+| Decisiones/acuerdos | Archivo de arranque propio en `devops/otel/` en lugar del arranque automático, para sumar `host-metrics` sin tocar `src/`. Recorte de spans de poco valor para que las trazas se puedan leer y no consuman la cuota bajo carga. Las métricas de negocio quedan del lado de G04, según el contrato |
+| Repositorio/issue/PR | G04, branch `devops/otel` (PR a abrir) |
+| Evidencia | Local, con la imagen: E2E 35/35; en `otel-lgtm`, 35 requests medidos, 83 llamadas a otros módulos, CPU y memoria, trazas y 37 logs con `trace_id`. Trazas de las dos aceptaciones simultáneas: commit (57 spans, 200) y rollback (17 spans, 409). Tests unitarios: 207/207 |
+| Resultado | G04 y G13 exportan las mismas señales con el mismo contrato: el tablero puede comparar las dos implementaciones |
+| Dificultad o bloqueo | G04 todavía no registra ninguna métrica de negocio |
+| Siguiente acción | Abrir el PR de OpenTelemetry en G04; pasarle a G04 la guía de las métricas de negocio; mandar datos a Grafana Cloud y armar el tablero preliminar |
 
 ## Carga y cierre

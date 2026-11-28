@@ -26,8 +26,8 @@ archivo está en `devops/contrato-devops-m5.md` de los dos repositorios.
 las métricas con `service.namespace/service.name` (`m5/m5-g04`, `m5/m5-g13`); el resto de los
 atributos de recurso no se convierte en etiqueta. Con nombres distintos, también las métricas
 técnicas que genera la autoinstrumentación (que no llevan `m5.impl`) se pueden filtrar por
-implementación. El tablero usa una variable sobre `job`. **Verificado en G13 (28/11):** las métricas
-llegan con `job="m5/m5-g13"`.
+implementación. El tablero usa una variable sobre `job`. **Verificado (28/11):** las métricas llegan
+con `job="m5/m5-g13"` y `job="m5/m5-g04"`.
 
 `OTEL_RESOURCE_ATTRIBUTES` se reemplaza entero: si se define al arrancar el contenedor, tiene que
 incluir todos los atributos de la tabla, no solo los que cambian.
@@ -52,8 +52,7 @@ Las mismas en los dos repos. Ningún valor secreto va en el repo (RNF-06).
   `Basic ` dentro de `OTEL_EXPORTER_OTLP_HEADERS`. El ajuste lo hace la configuración de G13; el
   secret es el mismo en los dos repos.
 - `OTEL_SEMCONV_STABILITY_OPT_IN=http` hace que las autoinstrumentaciones usen los nombres estables de
-  las métricas HTTP (§4.1) y no los viejos. **Verificado en G13 (Python); falta verificar en G04
-  (Node).**
+  las métricas HTTP (§4.1) y no los viejos. **Verificado en los dos (Python y Node).**
 
 ## 3. Salud
 
@@ -85,7 +84,13 @@ Las mismas en los dos repos. Ningún valor secreto va en el repo (RNF-06).
 |---|---|---|---|
 | `http.server.request.duration` | Histograma (s) | `http.request.method`, `http.route`, `http.response.status_code` | Requests, latencia (p50/p95/p99) y errores por endpoint |
 | `http.client.request.duration` | Histograma (s) | `http.request.method`, `server.address`, `http.response.status_code` | Latencia y errores de cada módulo dependiente (M2, M3, M4, M6, M7, M8, M9) |
-| `process.cpu.utilization` y `process.memory.usage` | Gauge / UpDownCounter | — | CPU y memoria del proceso. **Verificado en G13** (instrumentación `system-metrics`); falta G04. En el Hito 3, también por contenedor desde la VM |
+| `process.cpu.utilization` y `process.memory.usage` | Gauge / UpDownCounter | — | CPU y memoria del proceso. **Verificado en los dos** (G13: `system-metrics`; G04: `host-metrics`). En el Hito 3, también por contenedor desde la VM |
+
+**Nombres en Prometheus:** el nombre OpenTelemetry es el mismo en los dos, pero Python publica CPU y
+memoria con unidad y Node sin unidad, así que en Prometheus quedan `process_cpu_utilization_ratio` /
+`process_memory_usage_bytes` (G13) y `process_cpu_utilization` / `process_memory_usage` (G04). Las
+consultas del tablero usan `{__name__=~"process_cpu_utilization(_ratio)?"}` y
+`{__name__=~"process_memory_usage(_bytes)?"}`.
 
 **Errores:** cuentan las respuestas **5xx**. Los **409 y 410** al responder ofertas no son errores:
 son el resultado normal de la competencia entre conductores. Los 4xx se muestran aparte.
@@ -125,14 +130,17 @@ RNF-08), `m5.solicitudes.en_curso`, `m5.avisos.fallidos` (`destino`).
   y M9.
 - En el span del request, cada grupo puede agregar `m5.solicitud_id` (y `m5.oferta_id` al responder
   ofertas): **en trazas sí se permiten ids**, porque es lo que permite buscar una operación puntual.
+- Se descartan los spans de poco valor para que las trazas se puedan leer y no consuman la cuota: en
+  G04, un span por cada middleware de Express y los pasos internos del cliente de Prisma (quedan los
+  manejadores de las rutas, las transacciones y las consultas SQL).
 - Muestreo: todas las trazas (por defecto). Si en las pruebas de carga se supera la cuota, se baja
   con `OTEL_TRACES_SAMPLER=parentbased_traceidratio` y `OTEL_TRACES_SAMPLER_ARG`.
 
 ## 6. Logs
 
 - **JSON, una línea por evento**, a la salida estándar. Se exportan también por OTLP cuando la
-  autoinstrumentación lo permite: **verificado en G13** (llegan a Loki con `trace_id`); falta G04. Si
-  no, en el Hito 3 los junta Alloy desde la VM.
+  autoinstrumentación lo permite: **verificado en los dos** (llegan a Loki con `trace_id`; en G04, los
+  logs JSON de pino en la salida estándar también incluyen `trace_id` y `span_id`).
 - **Campos comunes:**
 
 | Campo | Ejemplo | Obligatorio |
@@ -149,8 +157,9 @@ RNF-08), `m5.solicitudes.en_curso`, `m5.avisos.fallidos` (`destino`).
 - **Nunca** tokens, contraseñas, el contenido de `Authorization` ni coordenadas exactas. Ojo con
   los logs de las librerías HTTP: `httpx` (G13) loguea en nivel INFO la URL completa de cada
   llamada, y la búsqueda en M4 lleva las coordenadas en la URL. Hay que subir ese logger a WARNING.
-- **Estado actual:** G04 ya loguea JSON con `pino` (`reqId`, `method`, `path`, `status`), así que le
-  falta renombrar a los campos de esta tabla y agregar `trace_id`. G13 todavía no tiene logs.
+- **Estado actual:** G04 ya loguea JSON con `pino` (`reqId`, `method`, `path`, `status`) y la
+  instrumentación agrega `trace_id` y `span_id`; le falta renombrar a los campos de esta tabla. G13
+  todavía no tiene logs JSON propios (los de las librerías llegan por OTLP con `trace_id`).
 
 ## 7. Estados normalizados
 
