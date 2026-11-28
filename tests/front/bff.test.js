@@ -6,7 +6,7 @@
  *
  * Estrategia de mocking:
  *  - Se levanta un servidor HTTP de backend falso (backendFalso) que responde
- *    las rutas que el BFF proxea: /solicitudes, /solicitudes/:id, /health, etc.
+ *    las rutas que el BFF proxea: /api/v1/solicitudes, /api/v1/solicitudes/:id, /health, etc.
  *  - Se genera un par de claves RSA efímero con node:crypto para firmar JWTs
  *    válidos y se expone un endpoint JWKS local (/protocol/openid-connect/certs)
  *    dentro del mismo servidor de Keycloak falso.
@@ -156,46 +156,50 @@ const SOLICITUD_ROW = {
 function iniciarBackendFalso(puerto = 0) {
   return new Promise((resolve) => {
     backendFalso = http.createServer((req, res) => {
+      // El BFF proxya con el prefijo /api/v1; el mock compara sin él.
+      const ruta = req.url.startsWith('/api/v1/')
+        ? req.url.slice('/api/v1'.length)
+        : req.url;
       const json = (code, data) => {
         res.writeHead(code, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(data));
       };
 
       // POST /solicitudes/estimacion
-      if (req.method === 'POST' && req.url === '/solicitudes/estimacion') {
+      if (req.method === 'POST' && ruta === '/solicitudes/estimacion') {
         return json(200, { costo: 1500, moneda: 'ARS' });
       }
 
       // POST /solicitudes
-      if (req.method === 'POST' && req.url === '/solicitudes') {
+      if (req.method === 'POST' && ruta === '/solicitudes') {
         return json(201, SOLICITUD_ROW);
       }
 
       // GET /solicitudes/:id
-      const getSolMatch = req.url.match(/^\/solicitudes\/([^?/]+)$/);
+      const getSolMatch = ruta.match(/^\/solicitudes\/([^?/]+)$/);
       if (req.method === 'GET' && getSolMatch) {
         return json(200, SOLICITUD_ROW);
       }
 
       // GET /solicitudes (lista)
-      if (req.method === 'GET' && req.url === '/solicitudes') {
+      if (req.method === 'GET' && ruta === '/solicitudes') {
         return json(200, [SOLICITUD_ROW]);
       }
 
       // POST /solicitudes/:id/cancelar
-      const cancelMatch = req.url.match(/^\/solicitudes\/([^/]+)\/cancelar$/);
+      const cancelMatch = ruta.match(/^\/solicitudes\/([^/]+)\/cancelar$/);
       if (req.method === 'POST' && cancelMatch) {
         return json(200, { ...SOLICITUD_ROW, estado: 'cancelada' });
       }
 
       // DELETE /solicitudes/:id
-      const delMatch = req.url.match(/^\/solicitudes\/([^/]+)$/);
+      const delMatch = ruta.match(/^\/solicitudes\/([^/]+)$/);
       if (req.method === 'DELETE' && delMatch) {
         return json(200, { eliminada: true });
       }
 
       // GET /health
-      if (req.method === 'GET' && req.url === '/health') {
+      if (req.method === 'GET' && ruta === '/health') {
         return json(200, { estado: 'ok' });
       }
 

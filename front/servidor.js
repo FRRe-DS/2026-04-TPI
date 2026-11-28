@@ -338,7 +338,7 @@ http.createServer(async (req, res) => {
       const auth = await requireRole(req, 'clientes-be');
       if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
       const body = await readBody(req);
-      const tarifa = await apiRequest('/solicitudes/estimacion', {
+      const tarifa = await apiRequest('/api/v1/solicitudes/estimacion', {
         method: 'POST',
         body: JSON.stringify({ origen: body.origen, destino: body.destino, tipoVehiculo: body.tipoVehiculo })
       });
@@ -378,7 +378,7 @@ http.createServer(async (req, res) => {
         });
       }
 
-      const row = await apiRequest('/solicitudes', {
+      const row = await apiRequest('/api/v1/solicitudes', {
         method: 'POST',
         headers: { 'Idempotency-Key': req.headers['idempotency-key'] || crypto.randomUUID() },
         body: JSON.stringify({
@@ -413,7 +413,7 @@ http.createServer(async (req, res) => {
       const auth = await requireRole(req, 'clientes-be');
       if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
       const solicitudId = decodeURIComponent(getSolicitudMatch[1]);
-      const row = await apiRequest(`/solicitudes/${encodeURIComponent(solicitudId)}`, { headers: { 'Cache-Control': 'no-cache' } });
+      const row = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solicitudId)}`, { headers: { 'Cache-Control': 'no-cache' } });
       if (row.clienteId !== auth.identidadId) return json(res, 403, { error: 'Solo podés consultar tus propios viajes.' });
       return json(res, 200, { solicitud: { ...mapDbToUi(row), clienteNombre: auth.nombre || auth.username || 'Cliente' } });
     } catch (error) {
@@ -428,11 +428,11 @@ http.createServer(async (req, res) => {
       const auth = await requireRole(req, 'clientes-be');
       if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
       const solicitudId = decodeURIComponent(cancelSolicitudMatch[1]);
-      const solicitudes = await apiRequest('/solicitudes');
+      const solicitudes = await apiRequest('/api/v1/solicitudes');
       const propia = solicitudes.find(row => (row.solicitudId || row.idSolicitud) === solicitudId);
       if (!propia) return json(res, 404, { error: 'Solicitud no encontrada.' });
       if ((propia.clienteId || propia.idCliente) !== auth.identidadId) return json(res, 403, { error: 'Solo podés cancelar tus propios viajes.' });
-      const result = await apiRequest(`/solicitudes/${encodeURIComponent(solicitudId)}/cancelar`, { method: 'POST' });
+      const result = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solicitudId)}/cancelar`, { method: 'POST' });
       return json(res, 200, { solicitud: { ...mapDbToUi(result), clienteNombre: auth.nombre || auth.username || 'Cliente' } });
     } catch (error) {
       return json(res, error.statusCode || 502, { error: error.message || 'No se pudo cancelar el viaje.' });
@@ -455,7 +455,7 @@ http.createServer(async (req, res) => {
         return json(res, auth.error, { error: message });
       }
 
-      const rows = await apiRequest('/solicitudes');
+      const rows = await apiRequest('/api/v1/solicitudes');
       const solicitudes = rows.map(mapDbToUi);
 
       return json(res, 200, {
@@ -509,7 +509,7 @@ http.createServer(async (req, res) => {
       }
 
       const result = await apiRequest(
-        `/solicitudes/${encodeURIComponent(solicitudId)}`,
+        `/api/v1/solicitudes/${encodeURIComponent(solicitudId)}`,
         { method: 'DELETE' }
       );
 
