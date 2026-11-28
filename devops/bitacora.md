@@ -328,4 +328,40 @@ Stack tecnológico:
 | Dificultad o bloqueo | Cambios de G04 en paralelo generaron conflictos con los PR abiertos. La imagen pesa ~800 MB porque el CLI de Prisma queda instalado: hay que achicarla antes del despliegue |
 | Siguiente acción | Que G04 rote los secretos y mergee los PR #1 y #2; avisarle de la ruta vieja de ofertas |
 
+### 28/11/2026 - Cuenta de Grafana Cloud y contrato DevOps de M5
+
+- Se creó la cuenta de Grafana Cloud en el plan gratuito, con el stack en la región
+  `prod-sa-east-1` (São Paulo). Según la página oficial de precios (consultada el 28/11), el plan
+  gratuito no vence ni pide tarjeta, e incluye 10.000 series de métricas activas, 50 GB/mes de logs,
+  50 GB/mes de trazas, 3 usuarios y **14 días de retención**. Por la retención, las evidencias del
+  tablero y de las pruebas de carga se van a exportar apenas se generen.
+- Se obtuvieron el endpoint OTLP (`https://otlp-gateway-prod-sa-east-1.grafana.net/otlp`) y la
+  credencial de envío, que se guarda como secret de GitHub Actions en los dos repositorios, nunca en
+  el código.
+- Se redactó el contrato DevOps de M5 (versión 1), que fija para G04 y G13: la identidad del servicio
+  en OpenTelemetry, las variables de entorno, las rutas de salud, los nombres y atributos de las
+  métricas técnicas y de negocio, las trazas, los campos de log y los estados normalizados.
+- Decisiones del contrato:
+  - Un `service.name` por implementación (`m5-g04` y `m5-g13`), porque Grafana Cloud arma la
+    etiqueta `job` con él y así también las métricas técnicas se filtran por implementación.
+  - El atributo `m5.impl` en todas las métricas de negocio.
+  - Ningún id ni coordenada como atributo de métrica: los ids van en trazas y logs.
+  - Las tres métricas propias: tiempo hasta la asignación, solicitudes cerradas por resultado (más las
+    creadas) y ofertas finalizadas por resultado.
+- G13 ya registra las tres métricas en su código, pero sin el SDK configurado no se exportan, y en
+  `m5.solicitudes.cerradas` usa el atributo `estado` en lugar de `resultado`. G04 todavía no registra
+  ninguna.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Tener la plataforma de observabilidad y un contrato común antes de instrumentar |
+| Decisiones/acuerdos | Grafana Cloud Free como plataforma, en São Paulo. Contrato v1: un `service.name` por implementación, `m5.impl` en las métricas de negocio, ids solo en trazas y logs. Validación local y en el CI con `grafana/otel-lgtm`, sin depender de la cuenta |
+| Repositorio/issue/PR | Contrato en `devops/contrato-devops-m5.md` de los dos repositorios (G04: PR #2; G13: PR #14) |
+| Evidencia | Página oficial de precios de Grafana Cloud (28/11). Stack creado en `prod-sa-east-1` |
+| Resultado | Plataforma lista y contrato redactado |
+| Dificultad o bloqueo | Retención de 14 días en el plan gratuito |
+| Siguiente acción | Instrumentar G13 (configuración del SDK y autoinstrumentación) y G04; pasarles a los grupos la guía de las métricas de negocio |
+
 ## Carga y cierre

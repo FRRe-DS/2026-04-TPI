@@ -13,6 +13,7 @@ gestionan con el mismo contrato, para poder comparar las dos implementaciones.
 Dockerfile, .dockerignore      imagen del backend
 devops/
 ├── bitacora.md                bitácora compartida DevOps <-> Desarrollo (igual en G04 y G13)
+├── contrato-devops-m5.md      contrato común de salud, telemetría y logs (igual en G04 y G13)
 ├── ci/
 │   ├── junit_summary.py       resumen de tests (JUnit) en la página de la ejecución (igual en G13)
 │   ├── sarif_gate.py          Quality Gate de SAST sobre los resultados de CodeQL (igual en G13)
