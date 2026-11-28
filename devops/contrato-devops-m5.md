@@ -18,7 +18,7 @@ archivo está en `devops/contrato-devops-m5.md` de los dos repositorios.
 |---|---|---|
 | `service.name` | `m5-g04` / `m5-g13` | `OTEL_SERVICE_NAME` |
 | `service.namespace` | `m5` | `OTEL_RESOURCE_ATTRIBUTES` |
-| `service.version` | SHA corto del commit (o `dev` en local) | `OTEL_RESOURCE_ATTRIBUTES` |
+| `service.version` | SHA del commit (o `dev` en local) | `OTEL_RESOURCE_ATTRIBUTES` |
 | `deployment.environment.name` | `local` · `ci` · `cloud` | `OTEL_RESOURCE_ATTRIBUTES` |
 | `m5.impl` | `G04` / `G13` | `OTEL_RESOURCE_ATTRIBUTES` |
 
@@ -26,7 +26,11 @@ archivo está en `devops/contrato-devops-m5.md` de los dos repositorios.
 las métricas con `service.namespace/service.name` (`m5/m5-g04`, `m5/m5-g13`); el resto de los
 atributos de recurso no se convierte en etiqueta. Con nombres distintos, también las métricas
 técnicas que genera la autoinstrumentación (que no llevan `m5.impl`) se pueden filtrar por
-implementación. El tablero usa una variable sobre `job`.
+implementación. El tablero usa una variable sobre `job`. **Verificado en G13 (28/11):** las métricas
+llegan con `job="m5/m5-g13"`.
+
+`OTEL_RESOURCE_ATTRIBUTES` se reemplaza entero: si se define al arrancar el contenedor, tiene que
+incluir todos los atributos de la tabla, no solo los que cambian.
 
 ## 2. Variables de entorno
 
@@ -47,8 +51,9 @@ Las mismas en los dos repos. Ningún valor secreto va en el repo (RNF-06).
 - **G13 (Python):** la documentación de Grafana Cloud indica escribir `Basic%20` en lugar de
   `Basic ` dentro de `OTEL_EXPORTER_OTLP_HEADERS`. El ajuste lo hace la configuración de G13; el
   secret es el mismo en los dos repos.
-- `OTEL_SEMCONV_STABILITY_OPT_IN=http` hace que las dos autoinstrumentaciones (Python y Node) usen los
-  nombres estables de las métricas HTTP (§4.1) y no los viejos **[a verificar]**.
+- `OTEL_SEMCONV_STABILITY_OPT_IN=http` hace que las autoinstrumentaciones usen los nombres estables de
+  las métricas HTTP (§4.1) y no los viejos. **Verificado en G13 (Python); falta verificar en G04
+  (Node).**
 
 ## 3. Salud
 
@@ -80,7 +85,7 @@ Las mismas en los dos repos. Ningún valor secreto va en el repo (RNF-06).
 |---|---|---|---|
 | `http.server.request.duration` | Histograma (s) | `http.request.method`, `http.route`, `http.response.status_code` | Requests, latencia (p50/p95/p99) y errores por endpoint |
 | `http.client.request.duration` | Histograma (s) | `http.request.method`, `server.address`, `http.response.status_code` | Latencia y errores de cada módulo dependiente (M2, M3, M4, M6, M7, M8, M9) |
-| CPU y memoria | — | — | Del proceso, por la autoinstrumentación de cada lenguaje **[a verificar nombres]**; en el Hito 3, también por contenedor desde la VM |
+| `process.cpu.utilization` y `process.memory.usage` | Gauge / UpDownCounter | — | CPU y memoria del proceso. **Verificado en G13** (instrumentación `system-metrics`); falta G04. En el Hito 3, también por contenedor desde la VM |
 
 **Errores:** cuentan las respuestas **5xx**. Los **409 y 410** al responder ofertas no son errores:
 son el resultado normal de la competencia entre conductores. Los 4xx se muestran aparte.
@@ -126,7 +131,8 @@ RNF-08), `m5.solicitudes.en_curso`, `m5.avisos.fallidos` (`destino`).
 ## 6. Logs
 
 - **JSON, una línea por evento**, a la salida estándar. Se exportan también por OTLP cuando la
-  autoinstrumentación lo permite **[a verificar]**; si no, en el Hito 3 los junta Alloy desde la VM.
+  autoinstrumentación lo permite: **verificado en G13** (llegan a Loki con `trace_id`); falta G04. Si
+  no, en el Hito 3 los junta Alloy desde la VM.
 - **Campos comunes:**
 
 | Campo | Ejemplo | Obligatorio |
@@ -140,7 +146,9 @@ RNF-08), `m5.solicitudes.en_curso`, `m5.avisos.fallidos` (`destino`).
 | `solicitud_id` | cuando el evento es de una solicitud | Cuando aplique |
 | `http.route`, `status`, `duration_ms` | en el log de cada request | En el log del request |
 
-- **Nunca** tokens, contraseñas, el contenido de `Authorization` ni coordenadas exactas.
+- **Nunca** tokens, contraseñas, el contenido de `Authorization` ni coordenadas exactas. Ojo con
+  los logs de las librerías HTTP: `httpx` (G13) loguea en nivel INFO la URL completa de cada
+  llamada, y la búsqueda en M4 lleva las coordenadas en la URL. Hay que subir ese logger a WARNING.
 - **Estado actual:** G04 ya loguea JSON con `pino` (`reqId`, `method`, `path`, `status`), así que le
   falta renombrar a los campos de esta tabla y agregar `trace_id`. G13 todavía no tiene logs.
 
