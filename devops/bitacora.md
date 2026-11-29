@@ -761,7 +761,7 @@ Stack tecnológico:
 | Módulo | M5 (G04) |
 | Objetivo | Que los escenarios de carga midan M5 y no el límite de pedidos |
 | Decisiones/acuerdos | G04 aceptó que DevOps haga el cambio. El valor por defecto no cambia; el límite se sube solo en las pruebas de carga locales |
-| Repositorio/issue/PR | G04, branch `devops/rate-limit` (PR a abrir) |
+| Repositorio/issue/PR | G04, branch `devops/rate-limit`, PR #9 (https://github.com/FRRe-DS/2026-04-TPI/pull/9) |
 | Evidencia | Tests unitarios 207/207; encabezado `RateLimit-Policy` con y sin las variables |
 | Resultado | Límite configurable sin cambios para el uso normal de la app |
 | Dificultad o bloqueo | Ninguna |
