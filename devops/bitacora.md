@@ -855,7 +855,7 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Módulo | M5 (G04) |
 | Objetivo | Correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 e identificar límites y cuellos de botella |
 | Decisiones/acuerdos | Pruebas en local por indicación de la cátedra. Condiciones iguales en todas las corridas, con el corte de los pedidos en 10 s. Una implementación por vez. Experimento adicional con 20 conexiones |
-| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga` (PR a abrir) |
+| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga`, PR #10 (https://github.com/FRRe-DS/2026-04-TPI/pull/10) |
 | Evidencia | `devops/k6/load/reportes/` de G04: una carpeta por corrida (`summary.json`, `docker-stats.csv`, `host.csv`, `db-y-logs.txt`, `entorno.txt` y errores de la app) y el análisis en `reportes/README.md`. Procedimiento para repetirlas en `devops/k6/load/local/`. Traza `a90d0b677fd745fb803bcdfe9ee7a395` en Tempo y métricas del event loop en Prometheus (otel-lgtm local) |
 | Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
 | Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
@@ -910,3 +910,42 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Resultado | Mocks y E2E al día con el contrato v1.5.3. El E2E sigue en rojo hasta que G04 corrija el `requestIdM6` |
 | Dificultad o bloqueo | La aceptación de G04 responde 503 en `main`. Bloquea el E2E y el kit de carga de G04 |
 | Siguiente acción | Mergear el PR, abrir el issue a G04 y llevar los mocks a G13 para que sigan iguales en los dos repos |
+
+### 29/11/2026 - Cierre de los hitos 2 y 3 e informe final
+
+- La entrega es una sola, el 30/11/2026, con los hitos 2 y 3 juntos. Se redactó el informe final
+  (`devops/informe-final.md`, igual en los dos repositorios), con:
+  - la entrega técnica por repositorio;
+  - las tres métricas propias y su justificación;
+  - los diagnósticos con trazas;
+  - la tabla comparativa de 50, 100, 500 y 1000 VU de G04, con las métricas del módulo en cada
+    escenario;
+  - el análisis, las mejoras recomendadas y las limitaciones;
+  - el impedimento de G13 y los aportes a Desarrollo.
+- **Hito 2, estado final:**
+  - CI en `main` de los dos repositorios: build, unitarios con JUnit, E2E con k6, CodeQL con
+    Quality Gate, gitleaks y Docker;
+  - OpenTelemetry con métricas, trazas y logs verificados en cada ejecución;
+  - tablero de 17 paneles en Grafana Cloud con selector G04/G13;
+  - las tres métricas de negocio, completas en G04 y parciales en G13.
+- **Hito 3, estado final:**
+  - G04: los cuatro escenarios corridos, con reportes reproducibles en el repositorio, y el
+    cuello de botella identificado con trazas y métricas (proceso único y pool de 5 conexiones);
+  - G13: el kit está listo, pero los escenarios no se pudieron correr porque la app no emite
+    ofertas (impedimento registrado el 29/11);
+  - la validación en la nube no se exige, por indicación de la cátedra.
+- **Cómo queda el CI de G04:** el E2E está en rojo por el error del `requestIdM6` (entrada
+  anterior), y el job `secrets` por los secretos sin rotar de `.env.example`. Las dos cosas son de
+  G04 y están informadas.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Cerrar los hitos 2 y 3 y dejar el informe final |
+| Decisiones/acuerdos | Una sola entrega con los dos hitos. Lo que depende de los grupos (G13 sin ofertas, el `requestIdM6` de G04, los secretos de G04) se documenta como impedimento, con evidencia |
+| Repositorio/issue/PR | `devops/informe-final.md` y esta bitácora en los dos repositorios (PR de cierre en G04 y en G13) |
+| Evidencia | Informe final; reportes de carga en `devops/k6/load/reportes/` de G04; ejecuciones del CI y tablero en Grafana Cloud, que se muestran en vivo |
+| Resultado | Entregables técnicos en `main` de los dos repositorios e informe final redactado |
+| Dificultad o bloqueo | G13 sin emisión de ofertas; aceptación de G04 con 503 desde el contrato v1.5.3 |
+| Siguiente acción | Correr el workflow de telemetría antes de presentar; presentación y coloquio el 30/11 |
