@@ -1,0 +1,10 @@
+run_id: g04-C-500vu
+escenario: 500 VU, perfil load (1 min de subida, 5 min sostenido, 1 min de bajada), ciclo cerrado
+implementacion: G04, commit 1521369aca855d148b8c3c6e03a151106cf8f212, imagen sha256:368c37b98ac1
+app: contenedor Docker, OpenTelemetry a otel-lgtm local, RATE_LIMIT_MAX=1000000 por minuto, DB_CONNECTION_LIMIT=5 (valor por defecto de G04)
+base: MySQL 8.4 en contenedor, vaciada antes de la corrida
+mocks: WireMock 3.13.2, reglas generadas por prepare_fixtures.py (1000 clientes), --no-request-journal --container-threads 200
+generador: k6 v2.4.0 (binario oficial, SHA-256 verificado) nativo en Windows, contra 127.0.0.1:13001; HTTP_TIMEOUT_MS=10000, el resto de los parámetros del kit por defecto
+maquina: 12th Gen Intel(R) Core(TM) i7-1255U, 10 núcleos / 12 hilos, 15,7 GB de RAM, Windows 11
+docker: 12 CPU y 8163377152 bytes para la VM de Docker Desktop (WSL2)
+espera antes de la foto de la base: 60 s

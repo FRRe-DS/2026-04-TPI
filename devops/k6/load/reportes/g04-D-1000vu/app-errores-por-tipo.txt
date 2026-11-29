@@ -1,0 +1,7 @@
+# Errores (nivel 50) de la app en la corrida g04-D-1000vu, contados con docker logs al terminar la corrida
+  29233 "message":"Transaction API error: Unable to start a transaction in the given time.
+  28633 "msg":"error de backend"
+    685 "msg":"no se pudo iniciar el despacho; se reintentará"
+    275 "message":"\nInvalid `prisma.idempotenciaSolicitud.findUnique()` invocation:\n\n\nDatabase error. Cod
+    163 "msg":"falló el vencimiento de una oferta"
+     29 "message":"pool timeout: failed to retrieve a connection from pool after 10002ms\n    (pool connectio

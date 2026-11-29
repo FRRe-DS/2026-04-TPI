@@ -4,6 +4,8 @@ El ejecutor solo contabiliza un éxito si obtiene un `201` de una creación nuev
 
 **Resultado local del 29 de noviembre de 2026 (UTC):** G04 verificó la asignación persistida en 1/1 solicitudes con 1 VU y en 5/5 con 5 VU. En la carrera separada, la aceptación ganadora devolvió `200`, la rival `409` y el `GET` final confirmó que la asignación ganadora quedó guardada. Consulte la [bitácora](../../bitacora.md#29112026---pruebas-básicas-de-carga-contra-m5-local) para ver las referencias a la evidencia externa.
 
+**Escenarios de carga A-D (29/11/2026):** los resultados de 50, 100, 500 y 1000 VU están en [`reportes/`](reportes/README.md) y el procedimiento para repetirlos, en [`local/`](local/README.md).
+
 **Alcance:** se realizaron verificaciones sintéticas de contrato y pruebas básicas contra M5 en un entorno local aislado, sin escenarios de alta carga. La infraestructura, el despliegue y la validación en la nube exigida por el punto 5 de la consigna (página 7) quedan fuera del alcance de este trabajo.
 
 Para reproducir las verificaciones sintéticas sin M5 ni WireMock, ejecute `K6_BIN=/absolute/path/to/k6 python -B devops/k6/load/test_contract.py` (Python 3.10 o posterior). La prueba escucha en un puerto efímero de `127.0.0.1`, usa datos de prueba desechables y no ejecuta perfiles de alta carga.

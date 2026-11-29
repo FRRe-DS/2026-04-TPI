@@ -1,0 +1,9 @@
+# Errores (nivel 50) de la app en la corrida g04-C-500vu, contados con docker logs al terminar la corrida
+  33230 "message":"Transaction API error: Unable to start a transaction in the given time.
+  32601 "msg":"error de backend"
+    441 "msg":"no se pudo iniciar el despacho; se reintentará"
+    168 "msg":"falló el vencimiento de una oferta"
+     75 "message":"timeout
+     74 "msg":"falló un aviso post-asignación"
+     20 "msg":"falló el envío de una tanda de ofertas"
+      1 "msg":"falló la liberación al agotarse la búsqueda"

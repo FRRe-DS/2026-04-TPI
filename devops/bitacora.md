@@ -855,7 +855,7 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Módulo | M5 (G04) |
 | Objetivo | Correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 e identificar límites y cuellos de botella |
 | Decisiones/acuerdos | Pruebas en local por indicación de la cátedra. Condiciones iguales en todas las corridas, con el corte de los pedidos en 10 s. Una implementación por vez. Experimento adicional con 20 conexiones |
-| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga`, PR #10 (https://github.com/FRRe-DS/2026-04-TPI/pull/10) |
+| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga` (PR a abrir) |
 | Evidencia | `devops/k6/load/reportes/` de G04: una carpeta por corrida (`summary.json`, `docker-stats.csv`, `host.csv`, `db-y-logs.txt`, `entorno.txt` y errores de la app) y el análisis en `reportes/README.md`. Procedimiento para repetirlas en `devops/k6/load/local/`. Traza `a90d0b677fd745fb803bcdfe9ee7a395` en Tempo y métricas del event loop en Prometheus (otel-lgtm local) |
 | Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
 | Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
