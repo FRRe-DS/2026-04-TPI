@@ -179,7 +179,7 @@ Stack tecnológico:
 | Módulo | M5 (G13) |
 | Objetivo | Tener CI en el repositorio de G13 con build, unitarios, E2E, SAST y escaneo de secretos |
 | Decisiones/acuerdos | E2E con k6, para reutilizarlo como base de las pruebas de carga. SAST con CodeQL. Quality Gate: bloquean las alertas altas y críticas. Los cambios de DevOps van en `devops/` y `.github/`, sin tocar la lógica del módulo |
-| Repositorio/issue/PR | G13, branch `devops/ci` (PR a abrir) |
+| Repositorio/issue/PR | G13, branch `devops/ci`, PR #14 (https://github.com/FRRe-DS/2026-13-TPI/pull/14) |
 | Evidencia | E2E local: 30/30 verificaciones en verde; con M4 apagado, k6 termina con error (exit 99). Tests unitarios: 36/47 |
 | Resultado | Pipeline listo para el PR. El job `unit-tests` va a quedar en rojo por los 11 tests rotos que ya están en `main`, no por este cambio |
 | Dificultad o bloqueo | El E2E todavía no puede cubrir la aceptación concurrente (RNF-08) porque esa parte está rota en `main` |
@@ -564,7 +564,7 @@ Stack tecnológico:
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Recuperar el CI de G04 después de los cambios de rutas |
 | Decisiones/acuerdos | El SAST cubre el código del servicio: los scripts de desarrollo local que no se despliegan quedan fuera, excluidos por nombre. Los mocks compartidos se mantienen idénticos en los dos repositorios |
-| Repositorio/issue/PR | G04: branch `devops/api-v1`. G13: branch `devops/mocks-m6` (PR a abrir) |
+| Repositorio/issue/PR | G04: branch `devops/api-v1`, PR #5 (https://github.com/FRRe-DS/2026-04-TPI/pull/5). G13: branch `devops/mocks-m6`, PR #18 (https://github.com/FRRe-DS/2026-13-TPI/pull/18) |
 | Evidencia | CI de `main` de G04 con las fallas: https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46206406063. E2E local contra el `main` actual de G04: 35/35 |
 | Resultado | `e2e` y `sast` corregidos del lado de DevOps |
 | Dificultad o bloqueo | Los grupos cambian rutas y contratos sin avisar; el CI lo detecta, pero hay que adaptarse después |
@@ -625,7 +625,7 @@ Stack tecnológico:
 | Módulo | M5 (G04) |
 | Objetivo | Las tres métricas propias del módulo en G04 |
 | Decisiones/acuerdos | DevOps implementa las métricas de negocio de G04 con su acuerdo. No se cuentan las cancelaciones posteriores a la asignación. Límites de histograma comunes a G04 y G13 |
-| Repositorio/issue/PR | G04, branch `devops/metricas` (PR a abrir) |
+| Repositorio/issue/PR | G04, branch `devops/metricas`, entró a `main` con el PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7) |
 | Evidencia | Valores de las métricas en `otel-lgtm` después de una vuelta del E2E (tabla arriba). E2E 35/35, tests 207/207 |
 | Resultado | G04 registra las tres métricas propias del módulo: el tablero de negocio tiene datos de G04 |
 | Dificultad o bloqueo | El E2E no ejercita rechazos ni vencimientos de ofertas |
