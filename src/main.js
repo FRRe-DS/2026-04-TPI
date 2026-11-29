@@ -32,7 +32,7 @@ const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutas
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
 const { TipoEvento } = require("./comun/estados");
-const { registrarSolicitudCreada, registrarSolicitudCerrada, origenDeSolicitud } = require("./comun/metricas");
+const { registrarSolicitudCreada, registrarSolicitudCerrada, registrarFuenteEnCurso, origenDeSolicitud } = require("./comun/metricas");
 
 const PUERTO = Number(process.env.PORT) || 3001;
 const TOKEN_INTERNO = process.env.INTERNAL_API_TOKEN || "";
@@ -831,6 +831,8 @@ async function iniciarServidor() {
   const { deps, estimarTarifa, validarCliente } = crearDependencias(prisma);
   const app = crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente });
   await prisma.$connect();
+  // Métrica m5.solicitudes.en_curso (contrato DevOps §4.3): se consulta al exportar, no en cada request.
+  registrarFuenteEnCurso(() => prisma.solicitud.count({ where: { estado: { in: ["pendiente", "buscando"] } } }));
   const server = app.listen(PUERTO, () => logger.info({ puerto: PUERTO }, "API backend M5 iniciada"));
   const trabajos = [
     iniciarJobTandas({ deps, logger }),

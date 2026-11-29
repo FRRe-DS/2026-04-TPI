@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { registrarAvisoFallido } = require("../comun/metricas");
 
 const TIPOS_VIAJE = ["VIAJE_SOLICITADO", "VIAJE_ASIGNADO"];
 const MAX_INTENTOS = 8;
@@ -111,7 +112,10 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
           });
           logger?.error({ err: error, eventoId: evento.eventoId, tipo: evento.tipo, intento }, "falló el envío de un evento a M8");
           if (reintentar) resumen.reintentadas += 1;
-          else resumen.fallidas += 1;
+          else {
+            resumen.fallidas += 1;
+            registrarAvisoFallido({ aviso: "eventoM8" }); // solo el fallo definitivo, no cada reintento
+          }
         }
       }
     } finally {

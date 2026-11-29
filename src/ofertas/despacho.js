@@ -25,6 +25,7 @@
 //     bloqueo; la garantía final sigue siendo que aceptar/rechazar es condicional en la base.
 const { randomUUID } = require("node:crypto");
 const { TipoEvento } = require("../comun/estados");
+const { registrarAvisoFallido, registrarTiempoPrimeraOferta, datosDeSolicitud } = require("../comun/metricas");
 const {
   RevertirTransaccion,
   conReintentoPorDeadlock,
@@ -84,6 +85,7 @@ async function soltarReservados({ solicitudId, reservados }, deps) {
       deps
     );
   } catch (error) {
+    registrarAvisoFallido({ aviso: "liberarConductores" });
     deps.logger?.error({ err: error, solicitudId }, "no se pudo liberar a los reservados de una tanda cancelada");
   }
 }
@@ -146,11 +148,13 @@ async function enviarTanda({ solicitudId, datosViaje = null }, deps) {
   const venceEn = sumarMs(ahora, cfg.vigenciaOfertaMs);
   const ofertas = reservados.map((c) => ({ ofertaId: randomUUID(), conductorId: c.conductorId }));
 
+  let primeraTanda = false; // true si es la primera vez que esta solicitud recibe ofertas (métrica §4.3)
   try {
     await conReintentoPorDeadlock(() =>
       deps.ejecutarEnTransaccion(async (tx) => {
         if (!(await deps.busquedas.obtenerActiva(solicitudId, tx))) throw new RevertirTransaccion("BUSQUEDA_CERRADA");
-        await deps.ofertas.crearTanda({ solicitudId, ofertas, venceEn, ahora }, tx);
+        const creadas = await deps.ofertas.crearTanda({ solicitudId, ofertas, venceEn, ahora }, tx);
+        primeraTanda = creadas?.primeraTanda === true;
         for (const o of ofertas) {
           await deps.eventos.registrar(
             { solicitudId, tipo: TipoEvento.OFERTA, conductorId: o.conductorId, ofertaId: o.ofertaId, ocurridoEn: ahora, detalle: "Oferta emitida" },
@@ -177,11 +181,20 @@ async function enviarTanda({ solicitudId, datosViaje = null }, deps) {
       venceEn,
     });
   } catch (error) {
+    registrarAvisoFallido({ aviso: "enviarOfertas" });
     deps.logger?.error({ err: error, solicitudId }, "no se pudo enviar el lote de ofertas a M3");
     await deps.eventos
       .registrar({ solicitudId, tipo: TipoEvento.OFERTA, ocurridoEn: ahora, detalle: `No se pudo enviar el lote a M3: ${error.message}` })
       .catch(() => {});
     return { resultado: "enviada_con_error", ofertas, restantes };
+  }
+  // Métrica (contrato DevOps §4.3): la primera oferta ya salió hacia M3. Una sola vez por solicitud.
+  if (primeraTanda) {
+    const metricas = await datosDeSolicitud(deps, solicitudId);
+    if (metricas?.creadaEn) {
+      const salida = (deps.reloj ?? (() => new Date()))();
+      registrarTiempoPrimeraOferta({ segundos: (salida - metricas.creadaEn) / 1000, ...metricas });
+    }
   }
   return { resultado: "enviada", ofertas, restantes };
 }

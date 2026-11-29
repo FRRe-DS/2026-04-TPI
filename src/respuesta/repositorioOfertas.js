@@ -30,7 +30,9 @@ function crearRepositorioOfertas(prisma, { reloj = () => new Date() } = {}) {
 
     // Despacho por tandas: crea las ofertas de una tanda, todas PENDIENTES y con el mismo vencimiento.
     async crearTanda({ solicitudId, ofertas, venceEn, ahora = reloj() }, tx) {
-      if (!ofertas?.length) return { creadas: 0 };
+      if (!ofertas?.length) return { creadas: 0, primeraTanda: false };
+      // Dentro de la misma transacción: si la solicitud todavía no tenía ofertas, esta es la primera tanda.
+      const previas = await cliente(tx).oferta.count({ where: { solicitudId } });
       const r = await cliente(tx).oferta.createMany({
         data: ofertas.map((o) => ({
           ofertaId: o.ofertaId,
@@ -41,7 +43,7 @@ function crearRepositorioOfertas(prisma, { reloj = () => new Date() } = {}) {
           venceEn,
         })),
       });
-      return { creadas: r.count };
+      return { creadas: r.count, primeraTanda: previas === 0 };
     },
 
     // Solo lectura: sirve para pre-validar y para explicar por qué falló una escritura.

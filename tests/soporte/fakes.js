@@ -64,7 +64,9 @@ function crearMundo({ solicitudes = [], ofertas = [], busquedas = [], candidatos
   const solicitudesPuerto = {
     async obtenerDatosViaje(id) {
       const s = estado.solicitudes.get(id);
-      return s?.origen ? { origen: s.origen, destino: s.destino, tipoVehiculo: s.tipoVehiculo } : null;
+      return s?.origen
+        ? { origen: s.origen, destino: s.destino, tipoVehiculo: s.tipoVehiculo, reservaId: s.reservaId, creadaEn: s.creadaEn }
+        : null;
     },
     async obtenerEstado(id) {
       await pausa();
@@ -111,12 +113,13 @@ function crearMundo({ solicitudes = [], ofertas = [], busquedas = [], candidatos
   const ofertasPuerto = {
     async crearTanda({ solicitudId, ofertas, venceEn, ahora }) {
       await pausa();
+      const primeraTanda = ![...estado.ofertas.values()].some((x) => x.solicitudId === solicitudId);
       for (const o of ofertas) {
         estado.ofertas.set(o.ofertaId, {
           ofertaId: o.ofertaId, solicitudId, conductorId: o.conductorId, estado: EstadoOferta.PENDIENTE, enviadaEn: ahora, venceEn,
         });
       }
-      return { creadas: ofertas.length };
+      return { creadas: ofertas.length, primeraTanda };
     },
     async obtenerPorId(id) {
       await pausa();

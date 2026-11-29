@@ -15,6 +15,8 @@
 // candidatos: [{ conductorId, ... }] en el orden en que se quiere ofertar (el más cercano primero).
 // cantidad:   cuántos conductores hacen falta; se deja de reservar al llegar a ese número.
 // Devuelve { reservados: [candidato], conflictos: [conductorId], fallidos: [conductorId] }.
+const { registrarAvisoFallido, registrarInconsistencia } = require("../comun/metricas");
+
 async function reservarConductores({ solicitudId, candidatos, cantidad = Infinity, ronda = 1 }, deps) {
   const ahora = (deps.reloj ?? (() => new Date()))();
   const reservados = [];
@@ -29,6 +31,7 @@ async function reservarConductores({ solicitudId, candidatos, cantidad = Infinit
     } catch (error) {
       deps.logger?.error({ solicitudId, conductorId: candidato.conductorId, err: error.message }, "no se pudo reservar al conductor en M4");
       fallidos.push(candidato.conductorId);
+      registrarAvisoFallido({ aviso: "reservarConductor" });
       continue;
     }
     if (!reservado) {
@@ -37,6 +40,7 @@ async function reservarConductores({ solicitudId, candidatos, cantidad = Infinit
     }
     const { marcados } = await deps.candidatos.marcarReservado({ solicitudId, ronda, conductorId: candidato.conductorId, ahora });
     if (marcados === 0) {
+      registrarInconsistencia({ tipo: "reserva_sin_candidato" });
       deps.logger?.warn({ solicitudId, conductorId: candidato.conductorId }, "reservado en M4 pero no figura en la lista guardada: no se liberará solo");
     }
     reservados.push(candidato);

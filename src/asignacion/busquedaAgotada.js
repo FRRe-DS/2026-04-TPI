@@ -3,7 +3,7 @@ const { validarDependencias } = require("./puertos");
 const { conReintentoPorDeadlock, conTimeout } = require("./transacciones");
 const { EstadoBusqueda, TipoEvento } = require("../comun/estados");
 const { liberarCandidatosPendientes } = require("./liberacion");
-const { registrarSolicitudCerrada, datosDeSolicitud } = require("../comun/metricas");
+const { registrarSolicitudCerrada, registrarAvisoFallido, datosDeSolicitud } = require("../comun/metricas");
 
 // Regla pura (se prueba sin base de datos): la búsqueda está agotada cuando NO queda
 // ninguna oferta pendiente Y (no quedan candidatos sin ofertar O ya pasó la fecha límite).
@@ -57,6 +57,7 @@ async function procesarBusquedaAgotada({ solicitudId, motivo }, deps) {
     } catch (error) {
       deps.logger?.error({ err: error, solicitudId, aviso: "liberarConductores" }, "falló la liberación al agotarse la búsqueda");
       avisosFallidos.push("liberarConductores");
+      registrarAvisoFallido({ aviso: "liberarConductores" });
     }
     if (typeof deps.notificarResultadoReserva === "function") {
       try {
@@ -64,6 +65,7 @@ async function procesarBusquedaAgotada({ solicitudId, motivo }, deps) {
       } catch (error) {
         deps.logger?.error({ err: error, solicitudId, aviso: "resultadoReservaM9" }, "falló el aviso de resultado a M9");
         avisosFallidos.push("resultadoReservaM9");
+        registrarAvisoFallido({ aviso: "resultadoReservaM9" });
       }
     }
   }

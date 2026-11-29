@@ -9,7 +9,7 @@ const { validarDependencias } = require("./puertos");
 const { liberarCandidatosPendientes } = require("./liberacion");
 const { conReintentoPorDeadlock, conTimeout } = require("./transacciones");
 const { EstadoBusqueda, TipoEvento } = require("../comun/estados");
-const { registrarOfertasFinalizadas } = require("../comun/metricas");
+const { registrarOfertasFinalizadas, registrarAvisoFallido } = require("../comun/metricas");
 
 async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_POR_CLIENTE" }, deps) {
   validarDependencias(deps);
@@ -50,6 +50,7 @@ async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_P
       await conTimeout(Promise.resolve().then(fn), deps.timeoutAvisosMs ?? 3000);
     } catch (error) {
       avisosFallidos.push(nombre);
+      registrarAvisoFallido({ aviso: nombre });
       deps.logger?.error({ err: error, solicitudId, aviso: nombre }, "falló un aviso de cancelación");
     }
   };

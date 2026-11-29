@@ -9,7 +9,7 @@
 //   3. Después del commit: avisos (caché, M4) y evaluación de búsqueda agotada.
 //      Si algo de esto falla, el rechazo YA está guardado: se informa en `avisosFallidos`.
 const { EstadoOferta, TipoEvento } = require("../comun/estados");
-const { registrarOfertasFinalizadas } = require("../comun/metricas");
+const { registrarOfertasFinalizadas, registrarAvisoFallido } = require("../comun/metricas");
 const { liberarYMarcar } = require("../asignacion/liberacion");
 const {
   RevertirTransaccion,
@@ -78,6 +78,7 @@ async function procesarRechazo({ ofertaId, conductorId }, deps) {
       await conTimeout(Promise.resolve().then(fn), deps.timeoutAvisosMs ?? 3000);
     } catch (error) {
       avisosFallidos.push(nombre);
+      registrarAvisoFallido({ aviso: nombre });
       deps.logger?.error({ err: error, solicitudId, aviso: nombre }, "falló un aviso del rechazo");
     }
   };

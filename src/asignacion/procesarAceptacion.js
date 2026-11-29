@@ -25,6 +25,8 @@ const {
   registrarOfertasFinalizadas,
   registrarSolicitudCerrada,
   registrarTiempoAsignacion,
+  registrarAceptacionRechazada,
+  registrarAvisoFallido,
   datosDeSolicitud,
 } = require("../comun/metricas");
 
@@ -80,7 +82,14 @@ async function resolverRepeticion({ ofertaId, conductorId, solicitudId, resultad
   return { ...resultadoOriginal, solicitudId };
 }
 
-async function procesarAceptacion({ ofertaId, conductorId }, deps) {
+// Envoltorio: cuenta (contrato DevOps §4.3) las aceptaciones que no ganaron por competencia (409 / 410).
+async function procesarAceptacion(args, deps) {
+  const resultado = await procesarAceptacionInterna(args, deps);
+  registrarAceptacionRechazada(resultado);
+  return resultado;
+}
+
+async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
   validarDependencias(deps);
   const { ofertas, solicitudes, busquedas, eventos, ejecutarEnTransaccion } = deps;
   const reloj = deps.reloj ?? (() => new Date());
@@ -177,6 +186,7 @@ async function procesarAceptacion({ ofertaId, conductorId }, deps) {
       await conTimeout(Promise.resolve().then(fn), deps.timeoutAvisosMs ?? TIMEOUT_AVISOS_MS);
     } catch (error) {
       avisosFallidos.push(nombre);
+      registrarAvisoFallido({ aviso: nombre });
       deps.logger?.error({ err: error, solicitudId, aviso: nombre }, "falló un aviso post-asignación");
     }
   };

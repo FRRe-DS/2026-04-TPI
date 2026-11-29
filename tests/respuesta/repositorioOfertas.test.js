@@ -76,12 +76,22 @@ describe("repositorioOfertas: crear una tanda", () => {
       ofertas: [{ ofertaId: "a", conductorId: "c1" }, { ofertaId: "b", conductorId: "c2" }],
       venceEn: FUTURO,
     });
-    assert.deepEqual(r, { creadas: 2 });
+    assert.deepEqual(r, { creadas: 2, primeraTanda: true });
     assert.deepEqual(prisma.filas.map((f) => [f.ofertaId, f.solicitudId, f.conductorId, f.estado, f.venceEn.getTime(), f.enviadaEn.getTime()]), [
       ["a", "sol-9", "c1", "pendiente", FUTURO.getTime(), AHORA.getTime()],
       ["b", "sol-9", "c2", "pendiente", FUTURO.getTime(), AHORA.getTime()],
     ]);
-    assert.deepEqual(await repo.crearTanda({ solicitudId: "sol-9", ofertas: [], venceEn: FUTURO }), { creadas: 0 });
+    assert.deepEqual(await repo.crearTanda({ solicitudId: "sol-9", ofertas: [], venceEn: FUTURO }), { creadas: 0, primeraTanda: false });
+  });
+
+  test("avisa si es la primera tanda de la solicitud: la segunda ya no lo es, y otra solicitud empieza de nuevo", async () => {
+    const prisma = crearPrismaFalso();
+    const repo = crearRepositorioOfertas(prisma, { reloj: () => AHORA });
+    const tanda = (solicitudId, ofertaId) =>
+      repo.crearTanda({ solicitudId, ofertas: [{ ofertaId, conductorId: `c-${ofertaId}` }], venceEn: FUTURO });
+    assert.equal((await tanda("sol-1", "a")).primeraTanda, true);
+    assert.equal((await tanda("sol-1", "b")).primeraTanda, false);
+    assert.equal((await tanda("sol-2", "c")).primeraTanda, true);
   });
 });
 
