@@ -1,20 +1,16 @@
 {
-  "name": "M4 POST /api/v1/conductores/{conductor_id}/reserva - reserva o liberación aceptada (contrato oficial: estado_temporal y solicitud_id obligatorios)",
+  "name": "M4 POST /reserva - bloqueo temporal de un conductor (contrato M5 v1.5.3 de G04, x-integraciones.M4.reserva_conductor: { conductor_id })",
   "request": {
     "method": "POST",
-    "urlPathPattern": "/api/v1/conductores/[0-9a-fA-F-]{36}/reserva",
-    "bodyPatterns": [
-      { "matchesJsonPath": "$[?(@.estado_temporal == 'RESERVADO' || @.estado_temporal == 'LIBERADO')]" },
-      { "matchesJsonPath": "$.solicitud_id" }
-    ]
+    "urlPath": "/reserva",
+    "bodyPatterns": [{ "matchesJsonPath": "$.conductor_id" }]
   },
   "response": {
     "status": 200,
     "headers": { "Content-Type": "application/json" },
     "jsonBody": {
-      "conductor_id": "{{request.pathSegments.[3]}}",
-      "solicitud_id": "{{jsonPath request.body '$.solicitud_id'}}",
-      "estado_temporal": "{{jsonPath request.body '$.estado_temporal'}}",
+      "conductor_id": "{{jsonPath request.body '$.conductor_id'}}",
+      "estado_temporal": "RESERVADO",
       "actualizado_en": "{{now}}"
     },
     "transformers": ["response-template"]

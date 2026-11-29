@@ -93,11 +93,12 @@ G04 y G13; cada implementación usa los que necesita.
 | M1 (Keycloak) | `POST /realms/{realm}/protocol/openid-connect/token` | Token de servicio de M5 | — |
 | M1 (Keycloak) | `GET /realms/{realm}/protocol/openid-connect/certs` | Clave pública (la genera `m1_tokens_prueba.py` en cada corrida) | — |
 | M2 | `GET /api/v1/clientes/{id}/estado-cuenta` | `ACTIVO` | Oficial |
-| M3 | `POST /api/v1/integration/m5/offers` | 202 | Acordado en el consorcio A |
-| M3 | `POST /api/v1/integration/drivers/dispatch-info` | Conductor habilitado con su vehículo | Acordado en el consorcio A |
+| M3 | `POST /api/v1/solicitudes/ofertas/lotes` | 200: lote de ofertas recibido | Contrato M5 v1.5.3 de G04 |
+| M3 | `GET /api/v1/conductores/{id}/estado` | Conductor con su vehículo activo (`id_vehiculo_activo`) | Contrato M5 v1.5.3 de G04 |
 | M4 | `GET /api/v1/rutas/estimacion` | 6,2 km y 14 min | Oficial |
 | M4 | `GET /api/v1/conductores/cercanos` | `AUTO`: 2 candidatos · `MOTO`: lista vacía · `origen_latitud=-27.0`: 503 | Oficial |
-| M4 | `POST /api/v1/conductores/{id}/reserva` | Reserva o liberación aceptada | Oficial |
+| M4 | `POST /reserva` | Reserva aceptada (`{ conductor_id }`) | Contrato M5 v1.5.3 de G04 |
+| M4 | `POST /api/v1/liberacion` | Liberación aceptada (`{ conductor_id, solicitud_id }`) | Contrato M5 v1.5.3 de G04 (ruta provisoria, "a acordar con M4") |
 | M6 | `POST /trips` | Viaje creado (id derivado del `requestId`, idempotente) | Oficial |
 | M7 | `POST /api/v1/tarifas/estimaciones` | Total 4400 ARS | Oficial |
 | M8 | `POST /api/v1/eventos` | 202 | Oficial |

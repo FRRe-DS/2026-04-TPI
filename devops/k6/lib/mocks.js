@@ -29,6 +29,17 @@ export function contar(patron) {
   }
 }
 
+// Devuelve los cuerpos (ya parseados como JSON) de los pedidos que cumplen el patrón.
+// Sirve para verificar el contenido de un pedido, no solo cuántos llegaron.
+export function cuerpos(patron) {
+  const res = http.post(`${MOCKS_URL}/__admin/requests/find`, JSON.stringify(patron), PARAMS);
+  try {
+    return (res.json().requests || []).map((r) => JSON.parse(r.body));
+  } catch (e) {
+    return [];
+  }
+}
+
 // Espera hasta `segundos` a que el mock reciba al menos `minimo` pedidos que
 // cumplan el patrón. Devuelve la cantidad final.
 export function esperar(patron, { minimo = 1, segundos = 10 } = {}) {
