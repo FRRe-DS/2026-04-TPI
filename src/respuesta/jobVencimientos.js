@@ -8,6 +8,7 @@
 // una gana cada oferta y solo esa registra el evento y avisa. Una falla en una oferta no
 // frena a las demás ni al siguiente ciclo.
 const { TipoEvento } = require("../comun/estados");
+const { registrarOfertasFinalizadas } = require("../comun/metricas");
 const { liberarYMarcar } = require("../asignacion/liberacion");
 const {
   RevertirTransaccion,
@@ -68,6 +69,7 @@ function iniciarJobVencimientos({ deps, intervaloMs = 5000, lote = 100, logger }
         try {
           if (!(await venceUna(oferta, ahora))) continue; // otro la resolvió primero
           resumen.vencidas += 1;
+          registrarOfertasFinalizadas({ resultado: "vencida" }); // métrica (contrato DevOps §4.2)
           solicitudes.add(oferta.solicitudId);
           await conTimeout(Promise.resolve().then(() => deps.cacheOfertas.eliminar([oferta.ofertaId])), esperaAvisoMs)
             .catch((e) => log?.error({ err: e, ofertaId: oferta.ofertaId }, "falló la baja en caché"));
