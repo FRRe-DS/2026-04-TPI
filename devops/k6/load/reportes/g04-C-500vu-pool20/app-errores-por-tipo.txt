@@ -1,0 +1,9 @@
+# Errores (nivel 50) de la app en la corrida g04-C-500vu-pool20
+  28968 "message":"Transaction API error: Unable to start a transaction in the given time.
+  26240 "msg":"error de backend"
+   2592 "msg":"no se pudo iniciar el despacho; se reintentará"
+    107 "msg":"falló el vencimiento de una oferta"
+     72 "message":"timeout
+     65 "msg":"falló un aviso post-asignación"
+     20 "msg":"falló el envío de una tanda de ofertas"
+      9 "msg":"falló la evaluación de búsqueda agotada"

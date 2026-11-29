@@ -766,3 +766,97 @@ Stack tecnológico:
 | Resultado | Límite configurable sin cambios para el uso normal de la app |
 | Dificultad o bloqueo | Ninguna |
 | Siguiente acción | Mergear el PR y correr los escenarios A-D en G04 con el límite subido |
+
+### 29/11/2026 - Escenarios de carga A-D en G04
+
+- Se corrieron los cuatro escenarios obligatorios contra G04 en local, con el kit de carga
+  (`devops/k6/load`). La app es la imagen de `main` (`1521369`) en Docker, con MySQL 8.4, WireMock
+  y otel-lgtm. El generador es k6 v2.4.0 nativo en Windows. Todo corre en la misma notebook: Intel
+  i7-1255U (10 núcleos, 12 hilos), 15,7 GB de RAM y Docker Desktop con 12 CPU y 7,6 GB.
+- Condiciones iguales en las cuatro corridas, para poder compararlas:
+  - perfil de ciclo cerrado del kit: 1 minuto de subida, 5 sostenidos y 1 de bajada;
+  - antes de cada corrida, datos de prueba nuevos, base vacía y app reiniciada;
+  - `RATE_LIMIT_MAX` subido a 1.000.000 por minuto;
+  - pool de MySQL de G04 en su valor por defecto (`DB_CONNECTION_LIMIT=5`);
+  - WireMock sin historial de pedidos;
+  - corte de cada pedido HTTP en 10 s (el kit usa 2 s por defecto);
+  - 60 s de espera antes de la foto de la base;
+  - una sola implementación a la vez: los contenedores de G13 se apagaron.
+- Decisión: se subió el corte de 2 s a 10 s porque con 2 s toda respuesta lenta contaba como error
+  y el p95 quedaba clavado en 2.001 ms, sin mostrar cuánto se degradaba la app.
+- La primera corrida de 50 VU no sirvió: la notebook estaba a batería y Windows la suspendió a los
+  3 minutos 45 segundos (evento 506 de Kernel-Power, "Austerity Battery Drain Budget Exceeded").
+  Volvió 3 horas después. Se conserva como evidencia (`g04-A-50vu-invalida-suspension`). Desde ahí
+  el script no arranca si la notebook está a batería y la mantiene despierta mientras corre.
+
+| Escenario | Asignaciones verificadas | RPS | % errores HTTP | HTTP p50 / p95 / p99 (ms) | Hasta la oferta p50 / p95 (ms) | CPU app máx / prom | CPU MySQL máx | CPU máquina prom / máx | CPU k6 máx | Dobles asignaciones |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A · 50 VU | 2.265 de 2.265 (100 %) | 31,3 | 0 % | 362 / 2.357 / 3.715 | 350 / 806 | 162 % / 87 % | 85 % | 58 % / 87 % | 1,0 % | 0 |
+| B · 100 VU | 2.403 de 2.403 (100 %) | 38,2 | 0 % | 1.047 / 5.787 / 6.712 | 1.033 / 1.460 | 222 % / 105 % | 100 % | 64 % / 85 % | 1,2 % | 0 |
+| C · 500 VU | 67 de 33.355 (0,2 %) | 84,5 | 91,9 % | 5.096 / 6.392 / 6.945 | 3.111 / 4.230 | 194 % / 120 % | 63 % | 74 % / 88 % | 3,7 % | 0 |
+| D · 1000 VU | 0 de 37.506 (0 %) | 87,3 | 98,5 % | 9.997 / 10.001 / 10.022 | 2.807 / 4.276 | 175 % / 120 % | 60 % | 79 % / 93 % | 7,9 % | 0 |
+
+El CPU de los contenedores se expresa como en `docker stats`: 100 % equivale a un núcleo. En la
+columna "Asignaciones verificadas", la segunda cifra es el total de iteraciones de k6. "Hasta la
+oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se puede consultar.
+
+- **Comportamiento:**
+  - Con 50 y 100 VU, todos los flujos terminan en una asignación verificada. Pero al duplicar los
+    usuarios, las asignaciones crecen solo un 6 % y las latencias se triplican: el rendimiento se
+    estanca en unos 5,7 flujos por segundo.
+  - Con 500 VU la app colapsa: el 92 % de los pedidos recibe 500, casi todos al crear la solicitud.
+  - Con 1000 VU no se verifica ninguna asignación, y la mediana de los pedidos llega al corte de
+    10 s. La base registró 935 solicitudes, aunque k6 vio 151 creaciones: las demás se crearon,
+    pero la respuesta llegó después del corte.
+  - La meta de RNF-16 (p95 desde la creación hasta la oferta por debajo de 2 s) se cumple con 50 y
+    100 VU y se pierde con 500 VU.
+- **Asignación única (RNF-08):** en las cinco corridas válidas no hubo ninguna solicitud con más de
+  una oferta aceptada.
+- **Cuello de botella, con evidencia:**
+  1. *Proceso único de Node saturado.* La utilización del event loop (`nodejs_eventloop_utilization`)
+     ya es de 0,96 con 50 VU y llega a 1,00 con 500 VU.
+  2. *Pool de 5 conexiones a MySQL.* La traza `a90d0b677fd745fb803bcdfe9ee7a395` de un flujo con
+     50 VU muestra:
+     - llamadas a los mocks de unos 7 ms;
+     - consultas simples a la base de entre 300 y 700 ms;
+     - unos 300 ms solo para abrir cada transacción.
+
+     Con 500 y 1000 VU, la app registra 33.230 y 29.233 errores "Transaction API error: Unable to
+     start a transaction in the given time" (Prisma corta la espera de una conexión a los 2 s). Con
+     1000 VU aparece además "pool timeout: failed to retrieve a connection from pool after 10002ms".
+     MySQL no es el límite: su CPU máxima baja de 100 % con 100 VU a 63 % con 500 VU.
+- **Experimento: C con 20 conexiones** (`DB_CONNECTION_LIMIT=20`, sin tocar código):
+  - las creaciones con éxito suben de 759 a 3.070 y los errores HTTP bajan de 92 % a 74 %;
+  - las asignaciones verificadas no cambian (65 contra 67) y sigue el error de la transacción
+    (28.968);
+  - la demora p99 del event loop pasa de 74 ms a 221 ms.
+
+  Más conexiones dejan entrar más trabajo, pero el proceso único no da abasto. Subir solo el pool
+  no alcanza.
+- **El generador no limita:** k6 usó como máximo el 7,9 % de la CPU de la máquina. Pero con
+  1000 VU la máquina llegó al 93 %, porque la app, MySQL, los mocks, otel-lgtm y el navegador
+  comparten los mismos núcleos. Es una limitación de medir todo en una sola máquina.
+- **Otros hallazgos:**
+  - La aceptación (`POST /api/v1/offers/:offerId/driver-response`) es la ruta más lenta: p50 de
+    2,0 s y p95 de 4,7 s con 50 VU. Espera los avisos posteriores a la asignación (M6, M4), y
+    algunos se pasan del plazo de 3 s.
+  - En la sobrecarga, las ofertas vencen antes de que se puedan aceptar y las búsquedas se agotan:
+    con 500 VU hubo 690 ofertas vencidas y 390 solicitudes sin disponibilidad.
+- **Mejoras recomendadas a G04**, para acordar con el grupo:
+  - correr varias instancias de la app (el job de vencimientos ya está preparado para varias
+    instancias) y subir el pool junto con ellas;
+  - responder 503 con `Retry-After` cuando no hay conexión, en vez de 500;
+  - revisar cuánto esperan las transacciones de Prisma (`maxWait`);
+  - sacar los avisos posteriores a la asignación del camino de la respuesta al conductor.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 e identificar límites y cuellos de botella |
+| Decisiones/acuerdos | Pruebas en local por indicación de la cátedra. Condiciones iguales en todas las corridas, con el corte de los pedidos en 10 s. Una implementación por vez. Experimento adicional con 20 conexiones |
+| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga` (PR a abrir) |
+| Evidencia | `devops/k6/load/reportes/` de G04: una carpeta por corrida (`summary.json`, `docker-stats.csv`, `host.csv`, `db-y-logs.txt`, `entorno.txt` y errores de la app) y el análisis en `reportes/README.md`. Procedimiento para repetirlas en `devops/k6/load/local/`. Traza `a90d0b677fd745fb803bcdfe9ee7a395` en Tempo y métricas del event loop en Prometheus (otel-lgtm local) |
+| Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
+| Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
+| Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas |
