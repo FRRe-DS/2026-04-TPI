@@ -1,21 +1,21 @@
 {
-  "name": "M3 POST /api/v1/integration/m5/offers - oferta recibida. Contrato acordado entre G04 y M3 del consorcio A (no está en el repositorio de la cátedra)",
+  "name": "M3 POST /api/v1/solicitudes/ofertas/lotes - lote de ofertas recibido (contrato M5 v1.5.3 de G04, x-integraciones.M3: un lote por tanda, M3 confirma con 200 y deduplica por oferta_id)",
   "request": {
     "method": "POST",
-    "urlPath": "/api/v1/integration/m5/offers",
+    "urlPath": "/api/v1/solicitudes/ofertas/lotes",
     "bodyPatterns": [
-      { "matchesJsonPath": "$.offerId" },
-      { "matchesJsonPath": "$.driverId" },
-      { "matchesJsonPath": "$.requestId" },
-      { "matchesJsonPath": "$.expiresAt" }
+      { "matchesJsonPath": "$.solicitud_id" },
+      { "matchesJsonPath": "$.ofertas[0].oferta_id" },
+      { "matchesJsonPath": "$.ofertas[0].conductor_id" },
+      { "matchesJsonPath": "$.vence_en" }
     ]
   },
   "response": {
-    "status": 202,
+    "status": 200,
     "headers": { "Content-Type": "application/json" },
     "jsonBody": {
-      "offerId": "{{jsonPath request.body '$.offerId'}}",
-      "status": "SENT"
+      "solicitud_id": "{{jsonPath request.body '$.solicitud_id'}}",
+      "recibido": true
     },
     "transformers": ["response-template"]
   }

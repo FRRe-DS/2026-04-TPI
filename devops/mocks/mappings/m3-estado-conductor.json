@@ -1,0 +1,17 @@
+{
+  "name": "M3 GET /api/v1/conductores/{id_conductor}/estado - conductor con su vehículo activo (contrato M5 v1.5.3 de G04, x-integraciones.M3.vehiculo_activo: M5 solo usa id_vehiculo_activo)",
+  "request": {
+    "method": "GET",
+    "urlPathPattern": "/api/v1/conductores/[0-9a-fA-F-]{36}/estado"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "id_conductor": "{{request.pathSegments.[3]}}",
+      "estado": "DISPONIBLE",
+      "id_vehiculo_activo": "5b0e7c1a-9d2f-4e3a-8b7c-6d5e4f3a2b1c"
+    },
+    "transformers": ["response-template"]
+  }
+}

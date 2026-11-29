@@ -136,19 +136,25 @@ export default function () {
         ofertas.map((o) => o.conductor_id).sort().join() === [...CONDUCTORES_M4].sort().join(),
     });
 
-    const reservas = mock.contar({
+    // Contrato M5 v1.5.3 de G04: la reserva lleva solo { conductor_id }, así que se cuenta por
+    // conductor. Es la primera solicitud AUTO del E2E: cada conductor se reservó una sola vez.
+    const reservas = CONDUCTORES_M4.map((c) => mock.contar({
       method: 'POST',
-      urlPathPattern: '/api/v1/conductores/.*/reserva',
-      bodyPatterns: [{ contains: solicitud }, { contains: 'RESERVADO' }],
-    });
-    check(null, { 'M4: cada conductor reservado antes de ofertarle': () => reservas === CONDUCTORES_M4.length });
+      urlPath: '/reserva',
+      bodyPatterns: [{ matchesJsonPath: `$[?(@.conductor_id == '${c}')]` }],
+    }));
+    check(null, { 'M4: cada conductor reservado antes de ofertarle': () => reservas.every((n) => n === 1) });
 
-    const enviadasM3 = mock.contar({
+    // M3 recibe un lote por tanda con las ofertas de la solicitud.
+    const lotes = mock.cuerpos({
       method: 'POST',
-      urlPath: '/api/v1/integration/m5/offers',
-      bodyPatterns: [{ contains: solicitud }],
+      urlPath: '/api/v1/solicitudes/ofertas/lotes',
+      bodyPatterns: [{ matchesJsonPath: `$[?(@.solicitud_id == '${solicitud}')]` }],
     });
-    check(null, { 'M3: recibió una oferta por conductor': () => enviadasM3 === CONDUCTORES_M4.length });
+    const ofertadosM3 = lotes.flatMap((l) => (l.ofertas || []).map((o) => o.conductor_id)).sort().join();
+    check(null, {
+      'M3: recibió en lotes una oferta por conductor': () => ofertadosM3 === [...CONDUCTORES_M4].sort().join(),
+    });
 
     // Mientras hay ofertas en curso, la solicitud tiene que estar en búsqueda: es la
     // condición que la aceptación exige para asignar (RF-5.6).
@@ -191,6 +197,14 @@ export default function () {
       bodyPatterns: [{ contains: CLIENTE_ID }, { contains: ganador }],
     });
     check(null, { 'M6: un solo viaje creado': () => viajesM6 === 1 });
+
+    // Al cerrar la solicitud, M5 libera en M4 a todos los conductores que reservó (también al ganador).
+    const liberados = mock.esperar({
+      method: 'POST',
+      urlPath: '/api/v1/liberacion',
+      bodyPatterns: [{ matchesJsonPath: `$[?(@.solicitud_id == '${solicitud}')]` }],
+    }, { minimo: CONDUCTORES_M4.length, segundos: 10 });
+    check(null, { 'M4: liberó a los conductores reservados': () => liberados >= CONDUCTORES_M4.length });
 
     const avisoM8 = mock.esperar({
       method: 'POST',
