@@ -739,3 +739,30 @@ Stack tecnológico:
 | Resultado | Kit integrado y verificado en G04 con las métricas de negocio. Kit de G13 al día con RF-5.5, a la espera de que G13 genere ofertas |
 | Dificultad o bloqueo | G13 sigue sin generar ofertas y sin `GET /api/v1/solicitudes/{id}`; a sus métricas les falta la aceptación |
 | Siguiente acción | Mergear PR #7 y #20; pedirle a G13 los cambios pendientes; acordar con G04 el límite de pedidos y correr los escenarios A-D en G04 |
+
+### 29/11/2026 - Límite de pedidos configurable en G04
+
+- G04 limita a 120 pedidos por minuto por IP en toda la app. Como k6 envía todo desde una sola IP,
+  en los escenarios de 50 VU en adelante se mediría el límite y no M5.
+- Con el OK de G04, el equipo DevOps hizo que el límite se configure por variables de entorno:
+  `RATE_LIMIT_MAX` y `RATE_LIMIT_VENTANA_MS`. Son los mismos nombres que ya usaba G04 en
+  `src/comun/config.js`; `src/main.js` no las leía. Sin las variables, o con un valor inválido, el
+  límite sigue en 120 por minuto.
+- Se agregaron a `.env.example`. En el README del kit de carga se indica subir el límite solo en
+  la app local de las pruebas, registrar el valor usado en cada corrida y seguir contando los 429
+  aparte.
+- Verificado con la imagen de la branch: tests unitarios 207/207. `RateLimit-Policy` informa
+  `120;w=60` sin las variables, `5;w=60` con `RATE_LIMIT_MAX=5` (desde el quinto pedido
+  devuelve 429) y `120;w=60` con un valor inválido.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Que los escenarios de carga midan M5 y no el límite de pedidos |
+| Decisiones/acuerdos | G04 aceptó que DevOps haga el cambio. El valor por defecto no cambia; el límite se sube solo en las pruebas de carga locales |
+| Repositorio/issue/PR | G04, branch `devops/rate-limit`, PR #9 (https://github.com/FRRe-DS/2026-04-TPI/pull/9) |
+| Evidencia | Tests unitarios 207/207; encabezado `RateLimit-Policy` con y sin las variables |
+| Resultado | Límite configurable sin cambios para el uso normal de la app |
+| Dificultad o bloqueo | Ninguna |
+| Siguiente acción | Mergear el PR y correr los escenarios A-D en G04 con el límite subido |

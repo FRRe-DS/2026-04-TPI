@@ -37,6 +37,14 @@ const { registrarSolicitudCreada, registrarSolicitudCerrada, origenDeSolicitud }
 const PUERTO = Number(process.env.PORT) || 3001;
 const TOKEN_INTERNO = process.env.INTERNAL_API_TOKEN || "";
 const LIMITE_CUERPO = process.env.BODY_LIMITE || "1mb";
+// Límite de pedidos por IP (mismos nombres que src/comun/config.js). Sin las variables, 120 por
+// minuto. Se sube solo en las pruebas de carga locales (devops/k6/load).
+const enteroPositivo = (nombre, porDefecto) => {
+  const valor = Number(process.env[nombre]);
+  return Number.isInteger(valor) && valor > 0 ? valor : porDefecto;
+};
+const RATE_LIMIT_VENTANA_MS = enteroPositivo("RATE_LIMIT_VENTANA_MS", 60_000);
+const RATE_LIMIT_MAX = enteroPositivo("RATE_LIMIT_MAX", 120);
 const logger = crearLogger({ nivel: process.env.LOG_LEVEL || "info" });
 
 // Convierte el registro de Prisma al formato que consumen el frontend y los otros módulos.
@@ -422,7 +430,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
-  app.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: "draft-7", legacyHeaders: false }));
+  app.use(rateLimit({ windowMs: RATE_LIMIT_VENTANA_MS, limit: RATE_LIMIT_MAX, standardHeaders: "draft-7", legacyHeaders: false }));
   app.use(express.json({ limit: LIMITE_CUERPO }));
   app.use((req, res, next) => {
     req.id = req.get("x-request-id") || crypto.randomUUID();
