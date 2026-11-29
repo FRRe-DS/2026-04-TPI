@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { PREFIJO_VIAJE_CANCELADO } = require("../comun/historial");
 
 function jsonCanonico(valor) {
   if (Array.isArray(valor)) return valor.map(jsonCanonico);
@@ -8,22 +9,41 @@ function jsonCanonico(valor) {
   return valor;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CANCELADO_POR = new Set(["CLIENT", "DRIVER"]);
+
+// Valida el evento según TripCancelledEvent del contrato v1.5.3: sobre (eventId, eventType, eventVersion,
+// occurredAt, tripId) + payload (requestId, clientId, driverId, cancelledBy, reason, previousState,
+// requiresRedispatch). Por compatibilidad con los primeros mensajes de M6 se acepta `payload.tripId`
+// cuando falta el `tripId` de la raíz, y no se exige `correlationId`.
 function validarEventoCancelado(evento) {
   const p = evento?.payload;
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (evento?.eventType !== "TripCancelled" || typeof evento.eventId !== "string" ||
-      typeof evento.correlationId !== "string" || typeof p?.requestId !== "string" ||
-      typeof p?.tripId !== "string" || typeof p?.clientId !== "string" ||
-      typeof p?.driverId !== "string" || typeof p?.requiresRedispatch !== "boolean" ||
-      !uuid.test(evento.eventId) || !uuid.test(evento.correlationId) ||
-      !uuid.test(p.requestId) || !uuid.test(p.tripId) || !uuid.test(p.clientId) ||
-      !uuid.test(p.driverId) || !Number.isFinite(Date.parse(evento.occurredAt))) {
+  const tripId = evento?.tripId ?? p?.tripId;
+  const invalido =
+    evento?.eventType !== "TripCancelled" ||
+    typeof evento.eventId !== "string" || !UUID.test(evento.eventId) ||
+    !Number.isFinite(Date.parse(evento.occurredAt)) ||
+    (evento.eventVersion !== undefined && !Number.isInteger(evento.eventVersion)) ||
+    typeof tripId !== "string" || !UUID.test(tripId) ||
+    typeof p?.requestId !== "string" || !UUID.test(p.requestId) ||
+    typeof p?.clientId !== "string" || !UUID.test(p.clientId) ||
+    typeof p?.driverId !== "string" || !UUID.test(p.driverId) ||
+    !CANCELADO_POR.has(p?.cancelledBy) ||
+    typeof p?.reason !== "string" ||
+    typeof p?.requiresRedispatch !== "boolean";
+  if (invalido) {
     throw Object.assign(new Error("Evento TripCancelled de M6 inválido"), { noReintentar: true });
   }
-  return p;
+  return { ...p, tripId };
 }
 
-async function procesarCancelacionM6(evento, { prisma, alRedespachar, logger }) {
+// Contrato: con requiresRedispatch true y cancelación del conductor se crea una solicitud nueva; con
+// requiresRedispatch false o CLIENT_NO_SHOW no se inicia otra búsqueda.
+function correspondeRedespacho(p) {
+  return p.requiresRedispatch === true && p.cancelledBy === "DRIVER" && p.reason !== "CLIENT_NO_SHOW";
+}
+
+async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSolicitud, logger }) {
   if (!prisma?.$transaction || typeof alRedespachar !== "function") {
     throw new Error("Faltan dependencias para procesar cancelaciones de M6");
   }
@@ -35,45 +55,25 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, logger }) 
   let resultado;
   try {
     resultado = await prisma.$transaction(async (tx) => {
+      // Deduplicación por eventId: si ya existe, la transacción falla con P2002 y no se repiten efectos.
       await tx.eventoM6Procesado.create({
-        data: {
-          eventoId: evento.eventId,
-          requestId: payload.requestId,
-          payloadHash,
-        },
+        data: { eventoId: evento.eventId, requestId: payload.requestId, payloadHash },
       });
 
-      let solicitud = await tx.solicitud.findUnique({
-        where: { requestIdM6: payload.requestId },
-      });
-      if (!solicitud) {
-        solicitud = await tx.solicitud.findUnique({ where: { idSolicitud: payload.requestId } });
-      }
+      // M5 manda su solicitud_id como requestId; se acepta también requestIdM6 por compatibilidad.
+      let solicitud = await tx.solicitud.findUnique({ where: { idSolicitud: payload.requestId } });
+      if (!solicitud) solicitud = await tx.solicitud.findUnique({ where: { requestIdM6: payload.requestId } });
       if (!solicitud ||
-          solicitud.estado.toLowerCase() !== "asignada" ||
+          String(solicitud.estado).toLowerCase() !== "asignada" ||
           solicitud.idCliente !== payload.clientId ||
           solicitud.conductorId !== payload.driverId ||
           (solicitud.viajeId && solicitud.viajeId !== payload.tripId)) {
         return { resultado: "evento_obsoleto" };
       }
 
-      const requestIdM6 = payload.requiresRedispatch ? crypto.randomUUID() : payload.requestId;
-      const estado = payload.requiresRedispatch ? "buscando" : "cancelada";
       const cambio = await tx.solicitud.updateMany({
-        where: {
-          idSolicitud: solicitud.idSolicitud,
-          estado: "asignada",
-          requestIdM6: solicitud.requestIdM6,
-        },
-        data: {
-          estado,
-          conductorId: null,
-          vehiculo_id: null,
-          viajeId: payload.requiresRedispatch ? null : payload.tripId,
-          ...(payload.requiresRedispatch
-            ? { requestIdM6, intentoDespacho: { increment: 1 } }
-            : {}),
-        },
+        where: { idSolicitud: solicitud.idSolicitud, estado: "asignada" },
+        data: { estado: "cancelada", viajeId: payload.tripId, ...(correspondeRedespacho(payload) ? { reservaId: null } : {}) },
       });
       if (cambio.count !== 1) return { resultado: "evento_obsoleto" };
 
@@ -82,22 +82,52 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, logger }) 
           solicitudId: solicitud.idSolicitud,
           tipo: "CANCELACION",
           conductorId: payload.driverId,
-          ocurridoEn: evento.occurredAt ? new Date(evento.occurredAt) : new Date(),
-          detalle: `Viaje M6 cancelado (${payload.reason || "sin motivo"}); redespacho=${payload.requiresRedispatch}`,
+          ocurridoEn: new Date(evento.occurredAt),
+          detalle: `${PREFIJO_VIAJE_CANCELADO} (${payload.reason}) por ${payload.cancelledBy === "DRIVER" ? "el conductor" : "el cliente"}; redespacho=${correspondeRedespacho(payload)}`,
         },
       });
 
+      if (!correspondeRedespacho(payload)) return { resultado: "cancelada", solicitudId: solicitud.idSolicitud };
+
+      // Nueva solicitud con nuevo solicitud_id (que también es el requestId del viaje nuevo en M6).
+      const nuevoId = crypto.randomUUID();
+      const nueva = await tx.solicitud.create({
+        data: {
+          idSolicitud: nuevoId,
+          idCliente: solicitud.idCliente,
+          emailCliente: solicitud.emailCliente,
+          origenLat: solicitud.origenLat, origenLng: solicitud.origenLng,
+          destinoLat: solicitud.destinoLat, destinoLng: solicitud.destinoLng,
+          tipoVehiculo: solicitud.tipoVehiculo,
+          vehiculo_id: null,
+          costo: solicitud.costo,
+          moneda: solicitud.moneda,
+          tipoActivacion: solicitud.tipoActivacion,
+          reservaId: solicitud.reservaId ?? null,
+          requestIdM6: nuevoId,
+          intentoDespacho: 1,
+          viajeId: null,
+          estado: "pendiente",
+        },
+      });
+      await tx.evento.create({
+        data: {
+          solicitudId: nueva.idSolicitud,
+          tipo: "SOLICITUD_CREADA",
+          ocurridoEn: new Date(),
+          detalle: `Solicitud creada por redespacho de ${solicitud.idSolicitud} (viaje cancelado por el conductor)`,
+        },
+      });
       return {
-        resultado: payload.requiresRedispatch ? "redespacho" : "cancelada",
-        ...(payload.requiresRedispatch ? {
-          solicitud: {
-            solicitudId: solicitud.idSolicitud,
-            origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
-            destino: { latitud: solicitud.destinoLat, longitud: solicitud.destinoLng },
-            tipoVehiculo: solicitud.tipoVehiculo,
-            ronda: solicitud.intentoDespacho + 1,
-          },
-        } : {}),
+        resultado: "redespacho",
+        solicitudId: solicitud.idSolicitud,
+        solicitud: {
+          solicitudId: nueva.idSolicitud,
+          origen: { latitud: nueva.origenLat, longitud: nueva.origenLng },
+          destino: { latitud: nueva.destinoLat, longitud: nueva.destinoLng },
+          tipoVehiculo: nueva.tipoVehiculo,
+          ronda: 1,
+        },
       };
     });
   } catch (error) {
@@ -114,6 +144,11 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, logger }) 
   }
 
   if (resultado.resultado === "redespacho") {
+    try {
+      await alCrearSolicitud?.(resultado.solicitud);
+    } catch (error) {
+      logger?.error({ err: error, solicitudId: resultado.solicitud.solicitudId }, "falló el aviso de solicitud creada por redespacho");
+    }
     try {
       await alRedespachar(resultado.solicitud);
     } catch (error) {

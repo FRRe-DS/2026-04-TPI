@@ -77,13 +77,8 @@ describe("POST /ofertas/:id/respuesta: rechazo y aceptación de punta a punta", 
   test("rechazar: 200, repetir: 200 con repetida:true, y no se expone el estado de la búsqueda", async () => {
     const a = await responder(O1, false, token("cond-1"));
     assert.equal(a.status, 200);
-    assert.deepEqual(await a.json(), {
-      resultado: "rechazada",
-      solicitudId: "sol-1",
-      repetida: false,
-      status: "REJECTED",
-      tripId: null,
-    });
+    // Contrato v1.5.3: 200 { repetida }, sin estado de la búsqueda ni tripId.
+    assert.deepEqual(await a.json(), { repetida: false });
     const b = await responder(O1, false, token("cond-1"));
     assert.equal(b.status, 200);
     assert.equal((await b.json()).repetida, true);
@@ -98,7 +93,8 @@ describe("POST /ofertas/:id/respuesta: rechazo y aceptación de punta a punta", 
   test("otro conductor acepta: 200; el primero ya rechazó, así que sigue vigente la de cond-3 hasta que gane cond-2", async () => {
     const a = await responder(O2, true, token("cond-2"));
     assert.equal(a.status, 200);
-    assert.equal((await a.json()).resultado, "asignada");
+    // Contrato v1.5.3: aceptar responde 200 { repetida }; el viaje en M6 se da de alta en segundo plano.
+    assert.deepEqual(await a.json(), { repetida: false });
     assert.equal(mundo.estado.ofertas.get(O3).estado, "cancelada");
   });
 

@@ -1,7 +1,10 @@
 const crypto = require("node:crypto");
 const { registrarAvisoFallido } = require("../comun/metricas");
+const { registrarErrorIntegracion } = require("../comun/historial");
 
-const TIPOS_VIAJE = ["VIAJE_SOLICITADO", "VIAJE_ASIGNADO"];
+// Hitos que informa M5 (contrato v1.5.3, x-integraciones.M8). Los demás (VIAJE_CANCELADO, ARRIBO,
+// INICIADO, FINALIZADO) los informa M6.
+const TIPOS_HITO = Object.freeze(["VIAJE_SOLICITADO", "VIAJE_ASIGNADO", "SOLICITUD_CANCELADA", "BUSQUEDA_SIN_CONDUCTOR"]);
 const MAX_INTENTOS = 8;
 const MAX_ESPERA_MS = 5 * 60_000;
 
@@ -12,48 +15,60 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
   let cicloEnCurso = false;
   let temporizador = null;
 
-  async function encolarEventosViaje({ solicitudId, requestIdM6, viajeId, datosViaje }) {
-    if (!solicitudId || !requestIdM6 || !viajeId || !datosViaje?.clienteId) {
-      throw new Error("Faltan datos para encolar los eventos de viaje de M8");
-    }
-
-    const destinatario = {
+  // Destinatarios y canales según el contrato: cliente de viaje inmediato PUSH y EMAIL; cliente de viaje
+  // desde reserva PUSH; conductor PUSH. El email solo se informa si el canal EMAIL va a usarse.
+  function destinatarioCliente(datosViaje) {
+    const esReserva = Boolean(datosViaje.reservaId);
+    return {
       usuarioId: datosViaje.clienteId,
       rol: "CLIENTE",
-      ...(datosViaje.clienteEmail ? { email: datosViaje.clienteEmail } : {}),
+      ...(!esReserva && datosViaje.clienteEmail ? { email: datosViaje.clienteEmail } : {}),
+      canalesPreferidos: esReserva ? ["PUSH"] : ["PUSH", "EMAIL"],
     };
-    const reservaId = datosViaje.reservaId || undefined;
+  }
+
+  // Encola un hito de la solicitud. Es idempotente por (solicitud, tipo): encolar dos veces el mismo hito
+  // no duplica el aviso. `solicitudId` va siempre; `viajeId` solo si M6 ya lo creó.
+  //   tipo: VIAJE_SOLICITADO | VIAJE_ASIGNADO | SOLICITUD_CANCELADA | BUSQUEDA_SIN_CONDUCTOR
+  async function encolarHito({ tipo, solicitudId, datosViaje, conductorId, viajeId, motivo, ocurridoEn }) {
+    if (!TIPOS_HITO.includes(tipo)) throw new Error(`Tipo de hito desconocido para M8: ${tipo}`);
+    if (!solicitudId || !datosViaje?.clienteId) throw new Error("Faltan datos para encolar el evento de M8");
+    if (tipo === "VIAJE_ASIGNADO" && !conductorId) throw new Error("VIAJE_ASIGNADO necesita el conductor ganador");
+
+    const destinatarios = [destinatarioCliente(datosViaje)];
+    if (tipo === "VIAJE_ASIGNADO") {
+      destinatarios.push({ usuarioId: conductorId, rol: "CONDUCTOR", canalesPreferidos: ["PUSH"] });
+    }
     const importe = Number.isFinite(Number(datosViaje.costo)) && datosViaje.moneda
       ? { monto: Number(datosViaje.costo), moneda: datosViaje.moneda }
       : undefined;
-    const ocurridoSolicitud = datosViaje.creadaEn
-      ? new Date(datosViaje.creadaEn).toISOString()
-      : reloj().toISOString();
-    const ocurridoAsignacion = reloj().toISOString();
+    const tipoVehiculo = String(datosViaje.tipoVehiculo ?? "").toUpperCase();
+    const detalle = {
+      ...(["AUTO", "MOTO"].includes(tipoVehiculo) ? { tipoVehiculo } : {}),
+      ...(importe && tipo !== "SOLICITUD_CANCELADA" ? { importe } : {}),
+      ...(tipo === "SOLICITUD_CANCELADA" && motivo ? { motivo: String(motivo).slice(0, 500) } : {}),
+    };
+    const ocurrido = ocurridoEn ?? (tipo === "VIAJE_SOLICITADO" && datosViaje.creadaEn ? datosViaje.creadaEn : reloj());
+    const cuerpo = {
+      eventoId: crypto.randomUUID(),
+      tipo,
+      origen: "M5",
+      ocurridoEn: new Date(ocurrido).toISOString(),
+      solicitudId,
+      ...(viajeId ? { viajeId } : {}),
+      ...(datosViaje.reservaId ? { reservaId: datosViaje.reservaId } : {}),
+      destinatarios,
+      ...(Object.keys(detalle).length ? { detalle } : {}),
+    };
 
-    for (const tipo of TIPOS_VIAJE) {
-      const cuerpo = {
-        eventoId: crypto.randomUUID(),
-        tipo,
-        origen: "M5",
-        ocurridoEn: tipo === "VIAJE_SOLICITADO" ? ocurridoSolicitud : ocurridoAsignacion,
-        viajeId,
-        ...(reservaId ? { reservaId } : {}),
-        destinatarios: [destinatario],
-        detalle: {
-          tipoVehiculo: datosViaje.tipoVehiculo,
-          ...(importe ? { importe } : {}),
-        },
-      };
-
-      await prisma.notificacionM8.upsert({
-        where: {
-          solicitudId_requestIdM6_tipo: { solicitudId, requestIdM6, tipo },
-        },
-        create: { solicitudId, requestIdM6, tipo, cuerpo },
-        update: {},
-      });
-    }
+    // requestIdM6 (columna de la clave única) vale lo mismo que solicitudId: M6 usa el solicitud_id como requestId.
+    const requestIdM6 = solicitudId;
+    await prisma.notificacionM8.upsert({
+      where: { solicitudId_requestIdM6_tipo: { solicitudId, requestIdM6, tipo } },
+      // eventoId de la fila = eventoId del cuerpo = clave de idempotencia del envío.
+      create: { eventoId: cuerpo.eventoId, solicitudId, requestIdM6, tipo, cuerpo },
+      update: {},
+    });
   }
 
   async function ciclo() {
@@ -75,7 +90,8 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
               solicitudId: evento.solicitudId,
               requestIdM6: evento.requestIdM6,
               tipo: "VIAJE_SOLICITADO",
-              estado: { not: "ENVIADA" },
+              // Solo espera mientras siga pendiente: si el otro falló de forma definitiva, no se bloquea.
+              estado: "PENDIENTE",
             },
             select: { eventoId: true },
           });
@@ -115,6 +131,16 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
           else {
             resumen.fallidas += 1;
             registrarAvisoFallido({ aviso: "eventoM8" }); // solo el fallo definitivo, no cada reintento
+            // Contrato: ante 400/401/403/413/415/422 (o al agotar los reintentos) se registra ERROR_INTEGRACION.
+            if (prisma.evento) {
+              await registrarErrorIntegracion(prisma, {
+                solicitudId: evento.solicitudId,
+                destino: "m8",
+                mensaje: `${evento.tipo}: ${error?.message ?? error}`,
+                noReintentar: !reintentable,
+                ocurridoEn: reloj(),
+              }).catch((e) => logger?.error({ err: e, eventoId: evento.eventoId }, "no se pudo registrar ERROR_INTEGRACION de M8"));
+            }
           }
         }
       }
@@ -140,7 +166,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
     temporizador = null;
   }
 
-  return { encolarEventosViaje, ciclo, iniciar, detener };
+  return { encolarHito, ciclo, iniciar, detener };
 }
 
 module.exports = { crearOutboxM8 };

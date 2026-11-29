@@ -113,18 +113,13 @@ if (cuerpo.conductor_id !== conductorId) {
           ? await procesarAceptacion({ ofertaId, conductorId }, deps)
           : await procesarRechazo({ ofertaId, conductorId }, deps);
 
-        if (resultado.resultado === "asignada" && !resultado.tripId) {
-          return res.status(503).json({ error: "La asignación quedó registrada, pero M5 no pudo confirmar el viaje en M6. M3 puede reintentar." });
+        // Contrato v1.5.3: aceptar o rechazar responde 200 { repetida }. Que el viaje todavía no exista en
+        // M6 NO cambia la respuesta: la asignación ya quedó firme y el alta se reintenta en segundo plano.
+        // Los conflictos siguen saliendo como 409 (ya asignada / cancelada) o 410 (oferta vencida).
+        if (resultado.resultado === "asignada" || resultado.resultado === "rechazada") {
+          return res.status(200).json({ repetida: Boolean(resultado.repetida) });
         }
-        const respuestaHttp = cuerpoHttpRespuesta(resultado);
-        if (resultado.resultado === "asignada") {
-          respuestaHttp.status = "ACCEPTED";
-          respuestaHttp.tripId = resultado.tripId;
-        } else if (resultado.resultado === "rechazada") {
-          respuestaHttp.status = "REJECTED";
-          respuestaHttp.tripId = null;
-        }
-        return res.status(estadoHttpRespuesta(resultado.resultado)).json(respuestaHttp);
+        return res.status(estadoHttpRespuesta(resultado.resultado)).json(cuerpoHttpRespuesta(resultado));
       } catch (error) {
         return next(error);
       }

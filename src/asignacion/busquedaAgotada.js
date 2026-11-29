@@ -68,6 +68,16 @@ async function procesarBusquedaAgotada({ solicitudId, motivo }, deps) {
         registrarAvisoFallido({ aviso: "resultadoReservaM9" });
       }
     }
+    // Hito para M8 (contrato v1.5.3): BUSQUEDA_SIN_CONDUCTOR cuando la solicitud pasa a sin_disponibilidad.
+    if (typeof deps.informarHitoM8 === "function") {
+      try {
+        await deps.informarHitoM8({ tipo: "BUSQUEDA_SIN_CONDUCTOR", solicitudId });
+      } catch (error) {
+        deps.logger?.error({ err: error, solicitudId, aviso: "hitoM8" }, "falló el hito BUSQUEDA_SIN_CONDUCTOR para M8");
+        avisosFallidos.push("hitoM8");
+        registrarAvisoFallido({ aviso: "hitoM8" });
+      }
+    }
   }
   return { ...resultado, ...(avisosFallidos.length ? { avisosFallidos } : {}) };
 }

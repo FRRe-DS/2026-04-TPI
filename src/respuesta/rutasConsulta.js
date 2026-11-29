@@ -8,6 +8,7 @@
 const express = require("express");
 const { z } = require("zod");
 const { ROLES, EstadoOferta, errores } = require("../comun");
+const { tipoEventoContrato } = require("../comun/historial");
 
 const ROLES_PRIVILEGIADOS = new Set([ROLES.OPERADOR, ROLES.ADMINISTRADOR, "SERVICIO"]);
 
@@ -41,19 +42,8 @@ function mapearOferta(oferta) {
   };
 }
 
-const MAPA_TIPO_EVENTO_OPENAPI = Object.freeze({
-  BUSQUEDA: "BUSQUEDA_INICIADA",
-  OFERTA: "OFERTA_EMITIDA",
-  ACEPTACION: "OFERTA_ACEPTADA",
-  RECHAZO: "OFERTA_RECHAZADA",
-  VENCIMIENTO: "OFERTA_VENCIDA",
-});
-
 function mapearTipoEvento(evento) {
-  if (evento.tipo === "CANCELACION") {
-    return evento.ofertaId ? "OFERTA_CANCELADA" : "SOLICITUD_CANCELADA";
-  }
-  return MAPA_TIPO_EVENTO_OPENAPI[evento.tipo] ?? evento.tipo;
+  return tipoEventoContrato(evento);
 }
 
 function mapearEvento(evento) {
