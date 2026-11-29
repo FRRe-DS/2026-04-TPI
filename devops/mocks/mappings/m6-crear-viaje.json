@@ -1,8 +1,8 @@
 {
-  "name": "M6 POST /trips - viaje creado (esquema Trip del contrato oficial). Idempotente por requestId: el id del viaje se deriva del requestId",
+  "name": "M6 POST /trips - viaje creado (esquema Trip del contrato oficial). Idempotente por requestId: el id del viaje se deriva del requestId. Acepta también /api/v1/trips, la ruta que usa G04 desde el 28/11",
   "request": {
     "method": "POST",
-    "urlPath": "/trips",
+    "urlPathPattern": "(/api/v1)?/trips",
     "bodyPatterns": [
       { "matchesJsonPath": "$.requestId" },
       { "matchesJsonPath": "$.driverId" },

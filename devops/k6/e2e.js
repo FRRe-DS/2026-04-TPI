@@ -187,7 +187,7 @@ export default function () {
 
     const viajesM6 = mock.contar({
       method: 'POST',
-      urlPath: '/trips',
+      urlPathPattern: '(/api/v1)?/trips', // G04 usa /api/v1/trips; el contrato oficial, /trips
       bodyPatterns: [{ contains: CLIENTE_ID }, { contains: ganador }],
     });
     check(null, { 'M6: un solo viaje creado': () => viajesM6 === 1 });
