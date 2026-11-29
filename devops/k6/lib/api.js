@@ -59,15 +59,15 @@ export function crearSolicitud({ token, idempotencyKey, origen, destino, tipoVeh
     destino_longitud: destino.lon,
     tipo_vehiculo: tipoVehiculo,
   };
-  return http.post(`${BASE_URL}/solicitudes`, JSON.stringify(body), params('POST /solicitudes', esperados, extra));
+  return http.post(`${BASE_URL}/api/v1/solicitudes`, JSON.stringify(body), params('POST /api/v1/solicitudes', esperados, extra));
 }
 
 export function obtenerSolicitud(solicitudId, token, esperados) {
-  return http.get(`${BASE_URL}/solicitudes/${solicitudId}`, params('GET /solicitudes/{id}', esperados, bearer(token)));
+  return http.get(`${BASE_URL}/api/v1/solicitudes/${solicitudId}`, params('GET /api/v1/solicitudes/{id}', esperados, bearer(token)));
 }
 
-// Requiere un token de servicio u operador (en el E2E, el de M3). Desde el 27/11 la consulta
-// está en /api/v1 (src/respuesta/rutasConsulta.js).
+// Requiere un token de servicio u operador (en el E2E, el de M3). Desde el 28/11 (commit
+// 53f812d, "alineación" con el contrato v1.5.3) todas las rutas de M5 están bajo /api/v1.
 export function listarOfertas(solicitudId, token, esperados) {
   return http.get(
     `${BASE_URL}/api/v1/solicitudes/${solicitudId}/ofertas`,
@@ -91,9 +91,9 @@ export function pedidoRespuestaOferta({ ofertaId, conductorId, decision, token }
 
 export function cancelarSolicitud(solicitudId, token, esperados) {
   return http.post(
-    `${BASE_URL}/solicitudes/${solicitudId}/cancelar`,
+    `${BASE_URL}/api/v1/solicitudes/${solicitudId}/cancelar`,
     JSON.stringify({}),
-    params('POST /solicitudes/{id}/cancelar', esperados, bearer(token)),
+    params('POST /api/v1/solicitudes/{id}/cancelar', esperados, bearer(token)),
   );
 }
 

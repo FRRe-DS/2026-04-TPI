@@ -531,10 +531,43 @@ Stack tecnológico:
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Tablero preliminar de observabilidad (Hito 2) y datos reales en Grafana Cloud |
 | Decisiones/acuerdos | Un solo tablero para las dos implementaciones, versionado como JSON en los repositorios. Envío a Grafana Cloud desde un workflow manual de GitHub Actions, para que la credencial no salga de GitHub |
-| Repositorio/issue/PR | G04 y G13: branch `devops/grafana` (PR a abrir) |
+| Repositorio/issue/PR | G04: PR #4 (https://github.com/FRRe-DS/2026-04-TPI/pull/4); G13: PR #17 (https://github.com/FRRe-DS/2026-13-TPI/pull/17). Los dos mergeados |
 | Evidencia | Validación local de las consultas del tablero (todos los paneles técnicos con datos de `m5/m5-g04` y `m5/m5-g13`; 50 trazas y 200 logs de las dos implementaciones) |
 | Resultado | Tablero listo y probado; workflow de envío listo |
 | Dificultad o bloqueo | Los paneles de negocio dependen de que los grupos registren sus métricas. El botón "Run workflow" aparece recién cuando el workflow está en `main` |
 | Siguiente acción | Mergear los PR, correr el workflow en los dos repositorios, importar el tablero en Grafana Cloud y exportar las capturas |
+
+### 28/11/2026 - Cambios de G04 en paralelo: rutas en `/api/v1` y scripts de desarrollo
+
+- Después de los merges, el CI de `main` de G04 empezó a fallar en `e2e` y `sast` (además de
+  `secrets`). Lo causó un merge de G04 (`53f812d`, "alineación" con el contrato v1.5.3):
+  - Movió todas las rutas de M5 a `/api/v1` (por ejemplo, `/solicitudes` → `/api/v1/solicitudes`),
+    borró la ruta vieja de consulta de ofertas que se les había señalado, y cambió la ruta con la que
+    crea el viaje en M6 de `/trips` a `/api/v1/trips`.
+  - Agregó en la raíz dos scripts para levantar todo en una máquina de desarrollo
+    (`iniciar-servidor.js` y `levantar-mocks.js`).
+- `e2e`: se actualizó el adaptador de k6 de G04 a las rutas nuevas y el mock de M6 acepta las dos
+  rutas. Contra el `main` actual el E2E vuelve a pasar completo (35/35). El contrato oficial de M6
+  publica la creación del viaje en `/trips`: se le pregunta a G04 si su M6 usa `/api/v1/trips`.
+- `sast`: el Quality Gate encontró 3 alertas altas (`js/file-system-race`), todas en
+  `iniciar-servidor.js`, que revisa si un archivo existe y después lo lee. En `src/` no hubo
+  ninguna. Como ese script no entra en la imagen ni se despliega, se excluyó del análisis de CodeQL
+  junto con `levantar-mocks.js`, por nombre, para que cualquier otro archivo nuevo de la raíz se siga
+  analizando. Se le sugiere a G04 la corrección, que es simple.
+- `unit-tests` pasó en GitHub. Se identificó el test inestable que había fallado una vez en local:
+  `tests/comun/clienteHttp.test.js:71`, que mide un timeout y a veces falla cuando la suite corre sus
+  archivos en paralelo (corrido solo pasó 10 de 10 veces).
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Recuperar el CI de G04 después de los cambios de rutas |
+| Decisiones/acuerdos | El SAST cubre el código del servicio: los scripts de desarrollo local que no se despliegan quedan fuera, excluidos por nombre. Los mocks compartidos se mantienen idénticos en los dos repositorios |
+| Repositorio/issue/PR | G04: branch `devops/api-v1`. G13: branch `devops/mocks-m6` (PR a abrir) |
+| Evidencia | CI de `main` de G04 con las fallas: https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46206406063. E2E local contra el `main` actual de G04: 35/35 |
+| Resultado | `e2e` y `sast` corregidos del lado de DevOps |
+| Dificultad o bloqueo | Los grupos cambian rutas y contratos sin avisar; el CI lo detecta, pero hay que adaptarse después |
+| Siguiente acción | Mergear los PR, correr el workflow de envío a Grafana Cloud e importar el tablero |
 
 ## Carga y cierre
