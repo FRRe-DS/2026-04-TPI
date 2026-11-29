@@ -570,4 +570,33 @@ Stack tecnológico:
 | Dificultad o bloqueo | Los grupos cambian rutas y contratos sin avisar; el CI lo detecta, pero hay que adaptarse después |
 | Siguiente acción | Mergear los PR, correr el workflow de envío a Grafana Cloud e importar el tablero |
 
+### 28/11/2026 - Primeros datos en Grafana Cloud y tablero importado
+
+- Se corrió el workflow "Telemetría a Grafana Cloud" en los dos repositorios a la vez, con 10 minutos
+  de tráfico cada uno (entre las 21:59 y las 22:11).
+- Se importó el tablero (`devops/tablero-m5.json`) en Grafana Cloud, con las fuentes de datos del
+  stack (Prometheus, Tempo y Loki). Muestra datos de las dos implementaciones:
+  - **Solicitudes creadas por minuto (métrica propia, G13):** hasta 9,6 por minuto.
+  - **Requests por segundo:** G04 1,8 de promedio y G13 2,6 (el E2E de G13 prueba más casos).
+  - **Latencia p50:** G04 3,4 ms y G13 5,6 ms. El p99 de G13 llega a 2,2 s por el flujo del E2E que
+    simula a M4 caído: M5 reintenta 3 veces con espera antes de responder 503.
+  - **Errores 5xx:** G13 4,7 %, por esos mismos 503 provocados a propósito por el escenario "M4
+    caído"; G04 0 %. Es un ejemplo de cómo el tablero muestra la falla de una dependencia.
+- Los paneles de las otras métricas de negocio quedan sin datos hasta que los grupos las registren.
+- Los dos workflows terminaron con un aviso de "errores de exportación" que resultó falso: la
+  condición del último paso tomaba el resultado de `head` en lugar del de `grep`. No hubo errores;
+  se corrigió en los dos repositorios.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Tablero preliminar con datos reales en Grafana Cloud (Hito 2) |
+| Decisiones/acuerdos | Los 503 del escenario "M4 caído" se dejan contar como errores 5xx: desde afuera lo son, y muestran el efecto de una dependencia caída |
+| Repositorio/issue/PR | Workflows: G13 https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46209024456 · G04 https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46209035652. Corrección del aviso: branch `devops/fix-aviso-export` en los dos repositorios |
+| Evidencia | Capturas del tablero en Grafana Cloud (28/11, 22:00-22:15) |
+| Resultado | OpenTelemetry operativo en las dos implementaciones con datos en Grafana Cloud y tablero preliminar funcionando |
+| Dificultad o bloqueo | Retención de 14 días: hay que guardar las capturas ya. Métricas de negocio pendientes de los grupos |
+| Siguiente acción | Captura de una traza de la asignación única (commit y rollback) para la demostración de diagnóstico; subir la corrección del aviso |
+
 ## Carga y cierre
