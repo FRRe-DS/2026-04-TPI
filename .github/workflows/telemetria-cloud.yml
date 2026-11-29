@@ -156,7 +156,11 @@ jobs:
       - name: Errores de exportación
         if: ${{ always() }}
         run: |
-          if grep -iE "OTLPExporterError|Failed to export|export.*(error|fail)" reports/m5.log | head -20; then
+          # Se guarda la salida de grep en un archivo: con "grep | head" la condición
+          # tomaría el resultado de head, que siempre es exitoso.
+          grep -iE "OTLPExporterError|Failed to export|export.*(error|fail)" reports/m5.log > reports/errores-export.txt || true
+          if [ -s reports/errores-export.txt ]; then
+            head -20 reports/errores-export.txt
             echo "::warning::Hubo errores al exportar a Grafana Cloud (ver arriba)"
           else
             echo "Sin errores de exportación en el log de M5"
