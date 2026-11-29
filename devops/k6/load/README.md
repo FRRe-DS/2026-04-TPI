@@ -2,7 +2,7 @@
 
 El ejecutor solo contabiliza un éxito si obtiene un `201` de una creación nueva, encuentra ofertas reales elegibles, confirma la aceptación y verifica que la solicitud quedó asignada al conductor seleccionado. Use el binario independiente de **k6 v2.4.0**, la versión fijada en CI. La prueba funcional E2E existente no cambia. Ejecute los comandos en Bash desde la raíz del repositorio.
 
-**Resultado local del 29 de noviembre de 2026 (UTC):** G04 verificó la asignación persistida en 1/1 solicitudes con 1 VU y en 5/5 con 5 VU. En la carrera separada, la aceptación ganadora devolvió `200`, la rival `409` y el `GET` final confirmó que la asignación ganadora quedó guardada. Consulte la [bitácora](bitacora.md#pruebas-básicas-contra-m5-local) para ver las referencias a la evidencia externa.
+**Resultado local del 29 de noviembre de 2026 (UTC):** G04 verificó la asignación persistida en 1/1 solicitudes con 1 VU y en 5/5 con 5 VU. En la carrera separada, la aceptación ganadora devolvió `200`, la rival `409` y el `GET` final confirmó que la asignación ganadora quedó guardada. Consulte la [bitácora](../../bitacora.md#29112026---pruebas-básicas-de-carga-contra-m5-local) para ver las referencias a la evidencia externa.
 
 **Alcance:** se realizaron verificaciones sintéticas de contrato y pruebas básicas contra M5 en un entorno local aislado, sin escenarios de alta carga. La infraestructura, el despliegue y la validación en la nube exigida por el punto 5 de la consigna (página 7) quedan fuera del alcance de este trabajo.
 

@@ -72,6 +72,11 @@ def test_fixture_grid():
 class Stub(BaseHTTPRequestHandler):
     def reply(self):
         self.server.seen.append((self.command, self.path))
+        raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        try:
+            sent = json.loads(raw) if raw else None
+        except ValueError:
+            sent = None
         case = self.server.case
         status, body = 200, None
         if self.path == ROOT and self.command == 'POST':
@@ -91,12 +96,13 @@ class Stub(BaseHTTPRequestHandler):
             body = dict(status='ACCEPTED', tripId=uid(9999))
         elif self.path == f'/api/v1/offers/{uid(9101)}/driver-response' and self.command == 'POST':
             status, body = (410 if case == 'race-expiry' else 409), {}
-        elif self.path == f'/api/v1/ofertas/{uid(9100)}/respuesta' and self.command == 'PATCH':
-            body = dict(id_oferta=uid(9100), id_solicitud=REQUEST, estado_oferta='ACEPTADA',
-                        estado_solicitud='ACEPTADA', mensaje='synthetic')
+        elif self.path == f'/api/v1/ofertas/{uid(9100)}/responder' and self.command == 'POST':
+            # G13 desde RF-5.5: el cuerpo es el que manda M3 y FastAPI rechaza uno distinto.
+            expected = dict(solicitud_id=REQUEST, oferta_id=uid(9100), conductor_id=uid(2),
+                            respuesta='aceptado')
+            status, body = (200, dict(repetida=False)) if sent == expected else (422, {})
         else:
             status, body = 500, {}
-        self.rfile.read(int(self.headers.get('Content-Length', 0)))
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         if status == 307:

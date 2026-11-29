@@ -688,10 +688,6 @@ Stack tecnológico:
   (`app/services/ofertas_service.py`), así que nunca se crean ni se envían ofertas. Tampoco existe
   `GET /api/v1/solicitudes/{id}` para verificar la asignación. Es un problema funcional de G13, no
   de la prueba ni de sus métricas.
-- El mismo 29/11, G13 mergeó aceptar y rechazar (RF-5.5, PR #12): la respuesta del conductor pasó de
-  `PATCH /api/v1/ofertas/{id}/respuesta` a `POST /api/v1/ofertas/{id}/responder`, con el cuerpo que
-  manda M3. Se actualizó el adaptador de G13 del kit y el servidor falso de `test_contract.py`
-  (igual en los dos repositorios) para usar la ruta nueva.
 - Los resultados se guardaron fuera del repositorio (archivos JSON y registros sanitizados), en
   `m5-local-20261129-a6f209/RESULTADOS.md` (primera serie) y `m5-local-20261129-repeat-c72b8e/RESULTADOS.md`
   (segunda serie). No se ejecutaron escenarios de alta carga: estos resultados no miden capacidad.
@@ -707,3 +703,39 @@ Stack tecnológico:
 | Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas |
 | Dificultad o bloqueo | G13: sin generación de ofertas y sin ruta para consultar la solicitud |
 | Siguiente acción | Pedirle a G13 que conecte la emisión de ofertas y exponga la consulta de la solicitud; correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 |
+
+### 29/11/2026 - Integración del kit de carga con las métricas de G04 y RF-5.5 de G13
+
+- Se juntó el trabajo de carga con el del Hito 2 en las branches `devops/load`:
+  - **G04:** se incorporó `devops/metricas` (métricas de negocio).
+  - **G13:** se incorporaron `main` (con RF-5.3 y RF-5.5) y `devops/docs`.
+- La bitácora del kit (`devops/k6/load/bitacora.md`) pasó a la bitácora compartida (esta sección) y
+  en su lugar quedó un enlace, para tener una sola bitácora.
+- **G04:** se repitieron las pruebas básicas del kit contra la imagen construida con las métricas
+  de negocio (`9e2ddee`), en local con Docker, con la base vacía y la app reiniciada entre
+  corridas. Se obtuvieron 1/1 asignaciones verificadas con 1 VU y 5/5 con 5 VU, sin 429. En la
+  carrera, la aceptación ganadora devolvió 200, la rival 409 y la consulta final confirmó la
+  asignación. Las métricas de negocio llegaron a Prometheus con los valores esperados (una
+  solicitud creada, asignada y con su oferta aceptada por cada flujo, y la oferta del otro
+  conductor cancelada). Las métricas no cambian el resultado del kit.
+- **G13:** el 29/11, G13 mergeó aceptar y rechazar (RF-5.5, PR #12, `1e888d6`). La respuesta del
+  conductor pasó de `PATCH /api/v1/ofertas/{id}/respuesta` a `POST /api/v1/ofertas/{id}/responder`,
+  con el cuerpo que manda M3. Se actualizaron el adaptador de G13 y el servidor falso de
+  `test_contract.py` (igual en los dos repositorios). La suite sintética pasa completa en G13 (35
+  casos) y en G04 (36 casos, con los de la carrera).
+- **Hallazgo para G13:** con RF-5.5 en `main`, la aceptación y el rechazo
+  (`app/services/asignacion.py`) todavía no registran métricas. Faltan las ofertas aceptadas y
+  rechazadas, las solicitudes asignadas y el tiempo hasta asignar. Hoy G13 solo registra
+  solicitudes creadas, solicitudes sin disponibilidad y ofertas vencidas.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Dejar el kit de carga integrado con lo del Hito 2 y con el `main` actual de cada grupo |
+| Decisiones/acuerdos | Una sola bitácora para todo el trabajo DevOps. El kit sigue la API de `main` de cada grupo: si cambia una ruta, se actualiza el adaptador |
+| Repositorio/issue/PR | G04: PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7). G13: PR #20 (https://github.com/FRRe-DS/2026-13-TPI/pull/20). Branch `devops/load` |
+| Evidencia | Corridas `g04-smoke-1-merge`, `g04-smoke-5-merge` y `g04-race-1-merge` (resúmenes JSON fuera del repositorio). `test_contract.py` en verde en los dos repositorios |
+| Resultado | Kit integrado y verificado en G04 con las métricas de negocio. Kit de G13 al día con RF-5.5, a la espera de que G13 genere ofertas |
+| Dificultad o bloqueo | G13 sigue sin generar ofertas y sin `GET /api/v1/solicitudes/{id}`; a sus métricas les falta la aceptación |
+| Siguiente acción | Mergear PR #7 y #20; pedirle a G13 los cambios pendientes; acordar con G04 el límite de pedidos y correr los escenarios A-D en G04 |
