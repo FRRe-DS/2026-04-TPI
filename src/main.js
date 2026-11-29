@@ -32,6 +32,7 @@ const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutas
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
 const { TipoEvento } = require("./comun/estados");
+const { registrarSolicitudCreada, registrarSolicitudCerrada, origenDeSolicitud } = require("./comun/metricas");
 
 const PUERTO = Number(process.env.PORT) || 3001;
 const TOKEN_INTERNO = process.env.INTERNAL_API_TOKEN || "";
@@ -622,6 +623,8 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         repetida = true;
       }
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
+      // Métrica (contrato DevOps §4.2): solo las solicitudes nuevas, no las repetidas por Idempotency-Key.
+      if (!repetida) registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo });
       if (!repetida) void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -686,6 +689,8 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         return fila;
       });
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
+      // Métrica (contrato DevOps §4.2): solicitud nueva desde una reserva de M9.
+      registrarSolicitudCreada({ origen: "reserva", tipoVehiculo });
       void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -750,6 +755,8 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const solicitud = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
       if (!solicitud) return res.status(404).json({ error: "Solicitud no encontrada." });
       if (cambio.count) {
+        // Métrica (contrato DevOps §4.2): la cancelación ya quedó guardada con el updateMany.
+        registrarSolicitudCerrada({ resultado: "cancelada", origen: origenDeSolicitud(solicitud), tipoVehiculo: solicitud.tipoVehiculo });
         const motivo = String(req.body?.motivo || "CANCELADA_POR_CLIENTE").slice(0, 500);
         await procesarCancelacionSolicitud({ solicitudId: req.params.id, motivo }, deps);
       } else if (solicitud.estado.toLowerCase() !== "cancelada") {

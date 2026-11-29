@@ -106,6 +106,12 @@ Todas llevan además el atributo `m5.impl` (`G04` / `G13`).
 | 2 | `m5.solicitudes.creadas` | Contador | `origen` · `tipo_vehiculo` | Al crear la solicitud (da las solicitudes por minuto) |
 | 3 | `m5.ofertas.finalizadas` | Contador | `resultado`: `aceptada` \| `rechazada` \| `vencida` \| `cancelada` | Al aceptar, rechazar, vencer o cancelar una oferta |
 
+**Límites del histograma** de `m5.solicitud.tiempo_asignacion`, en segundos, iguales en los dos
+(los valores por defecto de OpenTelemetry empiezan en 0, 5, 10… y dejan en un solo tramo todo lo
+que tarda menos de 5 s): `0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600`.
+En Node van en `advice.explicitBucketBoundaries`; en Python, en `explicit_bucket_boundaries_advisory`
+de `create_histogram`.
+
 **Lectura en el tablero:**
 - Tiempo hasta la asignación: p50 y p95 de la métrica 1.
 - Tasa de asignación: `asignada / total` de `m5.solicitudes.cerradas`.
@@ -115,7 +121,9 @@ Todas llevan además el atributo `m5.impl` (`G04` / `G13`).
 - **G13:** ya registra las tres (`app/observability/metricas.py`), pero sin SDK configurado no se
   exportan. Diferencias con este contrato: en `m5.solicitudes.cerradas` usa el atributo `estado` en
   lugar de `resultado`, y todavía no registra `origen` ni `tipo_vehiculo` ni `m5.solicitudes.creadas`.
-- **G04:** todavía no registra ninguna.
+- **G04:** registra las cuatro desde el 28/11 (`src/comun/metricas.js`, armado por DevOps con el
+  acuerdo de G04), con los límites del histograma de arriba. La cancelación de un viaje ya asignado
+  que informa M6 no se cuenta como solicitud cerrada, porque ya se contó como asignada.
 
 ### 4.3 Complementarias (después del Hito 2)
 

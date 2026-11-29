@@ -9,6 +9,7 @@
 //   3. Después del commit: avisos (caché, M4) y evaluación de búsqueda agotada.
 //      Si algo de esto falla, el rechazo YA está guardado: se informa en `avisosFallidos`.
 const { EstadoOferta, TipoEvento } = require("../comun/estados");
+const { registrarOfertasFinalizadas } = require("../comun/metricas");
 const { liberarYMarcar } = require("../asignacion/liberacion");
 const {
   RevertirTransaccion,
@@ -69,6 +70,8 @@ async function procesarRechazo({ ofertaId, conductorId }, deps) {
   }
 
   // 3) Después del commit.
+  // Métrica (contrato DevOps §4.2): rechazo nuevo (las repeticiones salieron arriba).
+  registrarOfertasFinalizadas({ resultado: "rechazada" });
   const avisosFallidos = [];
   const intentar = async (nombre, fn) => {
     try {

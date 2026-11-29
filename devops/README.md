@@ -136,10 +136,17 @@ node --require ./devops/otel/telemetria.cjs src/main.js
 # Grafana en http://localhost:3000 (Explore o Drilldown)
 ```
 
-**Pendiente del lado de G04** (ver el contrato, §4.2 y §6): registrar las métricas de negocio
-(`m5.solicitud.tiempo_asignacion`, `m5.solicitudes.creadas`, `m5.solicitudes.cerradas` y
-`m5.ofertas.finalizadas`) con `@opentelemetry/api`, que ya queda instalado, y renombrar los campos
-de log (`reqId` → `request_id`, etc.).
+**Métricas de negocio** (contrato, §4.2): las registra `src/comun/metricas.js` desde los puntos del
+flujo donde cada cambio ya quedó confirmado:
+
+| Métrica | Dónde |
+|---|---|
+| `m5.solicitudes.creadas` | `src/main.js`: creación inmediata (no las repetidas por `Idempotency-Key`) y desde reserva |
+| `m5.solicitudes.cerradas` | `asignada` en `procesarAceptacion.js`, `sin_disponibilidad` en `busquedaAgotada.js`, `cancelada` en la ruta de cancelación de `src/main.js` |
+| `m5.solicitud.tiempo_asignacion` | `procesarAceptacion.js`, al asignar |
+| `m5.ofertas.finalizadas` | `aceptada` y `cancelada` (hermanas) en `procesarAceptacion.js`, `rechazada` en `procesarRechazo.js`, `vencida` en `jobVencimientos.js`, `cancelada` en `procesarCancelacion.js` |
+
+**Pendiente del lado de G04** (contrato, §6): renombrar los campos de log (`reqId` → `request_id`, etc.).
 
 ### Imagen Docker
 

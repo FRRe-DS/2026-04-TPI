@@ -21,6 +21,12 @@ const {
   EstadoBusqueda,
   TipoEvento,
 } = require("../comun/estados");
+const {
+  registrarOfertasFinalizadas,
+  registrarSolicitudCerrada,
+  registrarTiempoAsignacion,
+  datosDeSolicitud,
+} = require("../comun/metricas");
 
 const TIMEOUT_AVISOS_MS = 3000;
 
@@ -150,6 +156,16 @@ async function procesarAceptacion({ ofertaId, conductorId }, deps) {
       );
     }
     throw error;
+  }
+
+  // Métricas (contrato DevOps §4.2): la asignación ya quedó confirmada. Solo se llega acá con una
+  // asignación nueva; las repeticiones salen antes por resolverRepeticion.
+  registrarOfertasFinalizadas({ resultado: "aceptada" });
+  registrarOfertasFinalizadas({ resultado: "cancelada", cantidad: canceladas.length });
+  const datosMetricas = await datosDeSolicitud(deps, solicitudId);
+  registrarSolicitudCerrada({ resultado: "asignada", ...datosMetricas });
+  if (datosMetricas?.creadaEn) {
+    registrarTiempoAsignacion({ segundos: (ahora - datosMetricas.creadaEn) / 1000, ...datosMetricas });
   }
 
   // 3) Ya está confirmado. Avisos externos: un fallo acá NO deshace la asignación;

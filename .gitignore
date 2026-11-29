@@ -8,3 +8,10 @@ DIV.md
 # Carpeta local AGY
 AGY/
 #diferencias-openapi-v1.5.3.md
+
+# Artefactos locales de k6 para M5 (mantenga los directorios de ejecución fuera del repositorio)
+/m5-g04-*.json
+/fixtures.json
+/summary.json
+/timeline.json
+/reviewed-smoke.json
