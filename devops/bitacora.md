@@ -905,7 +905,7 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Módulo | M5 (G04) |
 | Objetivo | Volver a tener el E2E de G04 en verde después del cambio de contrato de G04 |
 | Decisiones/acuerdos | Los mocks siguen el contrato M5 v1.5.3 de G04, incluida la ruta provisoria de la liberación. El error funcional lo corrige G04 (política de tests rotos: después de la línea base, una regresión es un issue para el grupo) |
-| Repositorio/issue/PR | G04, branch `devops/contrato-v153` (PR a abrir); issue a G04 por el `requestIdM6` |
+| Repositorio/issue/PR | G04, branch `devops/contrato-v153`, PR #11 (https://github.com/FRRe-DS/2026-04-TPI/pull/11); issue a G04 por el `requestIdM6` |
 | Evidencia | E2E local contra `main` (`d4ff529`): 27 de 29 verificaciones, con la aceptación en 503. Con el parche local: 36 de 36 |
 | Resultado | Mocks y E2E al día con el contrato v1.5.3. El E2E sigue en rojo hasta que G04 corrija el `requestIdM6` |
 | Dificultad o bloqueo | La aceptación de G04 responde 503 en `main`. Bloquea el E2E y el kit de carga de G04 |
