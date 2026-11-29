@@ -3,6 +3,7 @@ const { validarDependencias } = require("./puertos");
 const { conReintentoPorDeadlock, conTimeout } = require("./transacciones");
 const { EstadoBusqueda, TipoEvento } = require("../comun/estados");
 const { liberarCandidatosPendientes } = require("./liberacion");
+const { registrarSolicitudCerrada, datosDeSolicitud } = require("../comun/metricas");
 
 // Regla pura (se prueba sin base de datos): la búsqueda está agotada cuando NO queda
 // ninguna oferta pendiente Y (no quedan candidatos sin ofertar O ya pasó la fecha límite).
@@ -44,6 +45,8 @@ async function procesarBusquedaAgotada({ solicitudId, motivo }, deps) {
   // Un fallo acá no deshace nada; se informa en `avisosFallidos`.
   const avisosFallidos = [];
   if (resultado.senalEnviada) {
+    // Métrica (contrato DevOps §4.2): la solicitud quedó en sin_disponibilidad (una sola vez).
+    registrarSolicitudCerrada({ resultado: "sin_disponibilidad", ...(await datosDeSolicitud(deps, solicitudId)) });
     try {
       await conTimeout(
         Promise.resolve().then(() =>

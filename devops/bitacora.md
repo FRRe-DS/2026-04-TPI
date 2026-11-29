@@ -599,4 +599,111 @@ Stack tecnológico:
 | Dificultad o bloqueo | Retención de 14 días: hay que guardar las capturas ya. Métricas de negocio pendientes de los grupos |
 | Siguiente acción | Captura de una traza de la asignación única (commit y rollback) para la demostración de diagnóstico; subir la corrección del aviso |
 
+### 28/11/2026 - Métricas de negocio en G04
+
+- G04 aceptó la propuesta de que el equipo DevOps armara el módulo de métricas de negocio y también
+  las llamadas en su código (acuerdo en el grupo de WhatsApp, 28/11).
+- Se agregó `src/comun/metricas.js` con las cuatro métricas del contrato (solicitudes creadas,
+  solicitudes cerradas por resultado, tiempo hasta la asignación y ofertas finalizadas por
+  resultado), y una llamada en cada punto del flujo donde el cambio ya quedó confirmado en la base:
+  creación inmediata y desde reserva, aceptación, rechazo, vencimiento, búsqueda agotada y
+  cancelación. Las repeticiones por idempotencia no se cuentan, y una falla de las métricas nunca
+  corta el flujo.
+- Las cancelaciones de un viaje ya asignado que informa M6 no se cuentan como solicitud cerrada,
+  porque esa solicitud ya se contó como asignada.
+- Se fijaron en el contrato los límites del histograma del tiempo hasta la asignación (de 0,1 s a
+  10 min). Los valores por defecto de OpenTelemetry agrupan en un solo tramo todo lo que tarda menos de
+  5 s y vuelven impreciso el p95. G04 ya los usa; G13 debería usar los mismos.
+- Verificación con el E2E contra `otel-lgtm`: una vuelta produjo exactamente lo esperado. 3
+  solicitudes creadas (2 AUTO y 1 MOTO); 1 asignada, 1 sin disponibilidad y 1 cancelada; 1 oferta
+  aceptada y 3 canceladas; 1 medición del tiempo hasta la asignación (0,68 s). La creación repetida
+  con la misma `Idempotency-Key` no se contó. E2E 35/35 y tests unitarios 207/207.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Las tres métricas propias del módulo en G04 |
+| Decisiones/acuerdos | DevOps implementa las métricas de negocio de G04 con su acuerdo. No se cuentan las cancelaciones posteriores a la asignación. Límites de histograma comunes a G04 y G13 |
+| Repositorio/issue/PR | G04, branch `devops/metricas` (PR a abrir) |
+| Evidencia | Valores de las métricas en `otel-lgtm` después de una vuelta del E2E (tabla arriba). E2E 35/35, tests 207/207 |
+| Resultado | G04 registra las tres métricas propias del módulo: el tablero de negocio tiene datos de G04 |
+| Dificultad o bloqueo | El E2E no ejercita rechazos ni vencimientos de ofertas |
+| Siguiente acción | Mergear el PR, volver a correr el workflow de telemetría y pasarle a G13 los ajustes de sus métricas |
+
 ## Carga y cierre
+
+### 29/11/2026 - Kit de pruebas de carga con k6
+
+- Se agregó en los dos repositorios un kit de pruebas de carga con k6 (`devops/k6/load/`) que
+  recorre el despacho de una solicitud inmediata, desde la creación hasta confirmar el conductor
+  asignado. Tiene una prueba básica de 1 y 5 usuarios virtuales (VU), los perfiles de 50, 100, 500 y
+  1000 VU configurados (1 minuto de subida, 5 de carga sostenida y 1 de bajada) y una prueba aparte
+  de la aceptación simultánea.
+- El ejecutor, las métricas, la configuración y la preparación de datos son idénticos en G04 y G13;
+  solo cambia el adaptador de cada implementación. Genera datos de prueba aislados (1000 clientes y
+  dos conductores por VU), exporta los resultados en JSON y cuenta aparte las respuestas 429 del
+  límite de pedidos, sin tocarlo. No modifica la aplicación, el E2E ni el CI.
+- Una solicitud creada no se cuenta como asignación: cada flujo se da por verificado solo cuando se
+  confirma el conductor asignado y guardado.
+- Verificación sintética del kit (`test_contract.py`, con k6 2.4.0 y un servidor falso en
+  `127.0.0.1`), en los dos repositorios:
+  - **Ambos:** no se siguen redirecciones; los 429 se registran aparte; las ofertas vacías, los
+    destinos no permitidos, las opciones inseguras y los datos fuera de los límites fallan como
+    corresponde.
+  - **G04:** verifica la asignación al conductor correcto; un 201 y una aceptación no alcanzan si la
+    solicitud sigue pendiente o quedó asignada a otro. En la carrera, el 409 de la oferta perdedora
+    es el resultado esperado y un 410 cuenta como falla.
+  - **G13:** la aceptación y la lectura de ofertas no permiten verificar el estado de la solicitud,
+    porque no hay una ruta para consultarla. Por eso el kit bloquea los perfiles de más de 5 VU en
+    G13.
+- Por indicación de la cátedra, las pruebas de carga se hacen en local: la validación en la nube
+  (requisito 5 de la consigna) no se exige.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Preparar las pruebas de carga del Hito 3 (escenarios de 50, 100, 500 y 1000 VU) |
+| Decisiones/acuerdos | Mismo ejecutor para las dos implementaciones, con un adaptador por grupo. Solo cuenta como éxito una asignación verificada. Pruebas en local por indicación de la cátedra |
+| Repositorio/issue/PR | G04: PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7); G13: PR #20 (https://github.com/FRRe-DS/2026-13-TPI/pull/20). Branch `devops/load` |
+| Evidencia | Suite sintética `devops/k6/load/test_contract.py` en verde en los dos repositorios |
+| Resultado | Kit de carga listo para G04; bloqueado en G13 por el flujo de ofertas (ver la entrada siguiente) |
+| Dificultad o bloqueo | Los perfiles de alta carga todavía no se ejecutaron. G04 limita a 120 pedidos por minuto por IP para toda la app (`src/main.js:425`): como k6 corre desde una sola IP, desde 50 VU la mayoría de los pedidos va a recibir 429. Hay que acordar con G04 cómo medir sin ese límite |
+| Siguiente acción | Pruebas básicas contra M5 local |
+
+### 29/11/2026 - Pruebas básicas de carga contra M5 local
+
+- Se corrieron las pruebas básicas del kit contra M5 levantado en Docker en local:
+  - **G04** (`91bf3ad`): 1/1 asignaciones verificadas con 1 VU y 5/5 con 5 VU. En la carrera, la
+    aceptación ganadora devolvió 200, la rival 409, y la consulta final confirmó que la asignación
+    ganadora quedó guardada. Corridas `g04-smoke-1-receta-ci`, `g04-smoke-5` y `g04-race-1`.
+  - **G13** (`3e74159`): en la primera serie, la consulta a M4 devolvió 404 porque el mock no tenía
+    una regla para esas coordenadas. Con los datos de prueba corregidos, M4 respondió 200, pero las dos
+    corridas con 1 VU terminaron sin ofertas (`poll/no_eligible_offers`): MySQL registró una
+    solicitud en `buscando` y cero ofertas en cada una. No hubo aceptación ni verificación final, y no
+    se corrió con 5 VU. Corridas `g13-smoke-1` y `g13-smoke-1-diag`.
+- **Causa del bloqueo de G13**, verificada en el código de `main` (`1e888d6`): después de la
+  búsqueda en M4, ninguna parte de la app llama a `emitir_lote_ofertas`
+  (`app/services/ofertas_service.py`), así que nunca se crean ni se envían ofertas. Tampoco existe
+  `GET /api/v1/solicitudes/{id}` para verificar la asignación. Es un problema funcional de G13, no
+  de la prueba ni de sus métricas.
+- El mismo 29/11, G13 mergeó aceptar y rechazar (RF-5.5, PR #12): la respuesta del conductor pasó de
+  `PATCH /api/v1/ofertas/{id}/respuesta` a `POST /api/v1/ofertas/{id}/responder`, con el cuerpo que
+  manda M3. Se actualizó el adaptador de G13 del kit y el servidor falso de `test_contract.py`
+  (igual en los dos repositorios) para usar la ruta nueva.
+- Los resultados se guardaron fuera del repositorio (archivos JSON y registros sanitizados), en
+  `m5-local-20261129-a6f209/RESULTADOS.md` (primera serie) y `m5-local-20261129-repeat-c72b8e/RESULTADOS.md`
+  (segunda serie). No se ejecutaron escenarios de alta carga: estos resultados no miden capacidad.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Validar el kit de carga con 1 y 5 VU antes de los escenarios de 50 a 1000 VU |
+| Decisiones/acuerdos | No se sube la carga hasta que la prueba básica pase completa. En G13 no se publican mediciones que solo comprueben la creación |
+| Repositorio/issue/PR | G04: PR #7. G13: PR #20 |
+| Evidencia | Corridas de la tabla (resultados fuera del repositorio) |
+| Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas |
+| Dificultad o bloqueo | G13: sin generación de ofertas y sin ruta para consultar la solicitud |
+| Siguiente acción | Pedirle a G13 que conecte la emisión de ofertas y exponga la consulta de la solicitud; correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 |
