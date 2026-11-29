@@ -471,4 +471,70 @@ Stack tecnológico:
 | Dificultad o bloqueo | — |
 | Siguiente acción | Mergear los PR pendientes (G04: #1, #2 y #3; G13: #16) |
 
+### 28/11/2026 - CI y OpenTelemetry en `main` de G04 y G13
+
+- Se mergearon los PR de DevOps: en G04, el #1 (CI), el #2 (E2E y Docker) y el #3 (OpenTelemetry), en
+  ese orden; en G13, el #16 (OpenTelemetry), que se suma al #14 (CI) mergeado antes.
+- Primera ejecución del CI sobre `main` con todo integrado:
+  - **G04:** `build`, `unit-tests`, `e2e` (con la verificación de telemetría), `sast` y `docker` en
+    verde. `secrets` en rojo por los secretos de los `.env.example`, que G04 todavía no rotó.
+  - **G13:** `build`, `e2e` (con la verificación de telemetría), `sast`, `secrets` y `docker` en
+    verde. `unit-tests` en rojo por los tests de RF-5.5, que se adaptaron en `main` pero cuyo código
+    todavía no se mergeó.
+- Las ejecuciones de los merges #1 y #2 de G04 se cancelaron solas porque el workflow cancela la
+  corrida anterior cuando llega otro push a `main`; la del #3 incluye los tres.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Integrar en `main` el CI, el E2E, Docker y OpenTelemetry de los dos repositorios |
+| Decisiones/acuerdos | Merge de los PR por DevOps, según el acuerdo con los grupos |
+| Repositorio/issue/PR | G04: PR #1, #2 y #3 (`main` en `fcc9645`). G13: PR #14 y #16 (`main` en `6aa987a`) |
+| Evidencia | CI en `main` de G04: https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46202405240 · CI en `main` de G13: https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46202291279 |
+| Resultado | Los dos repositorios tienen en `main` el pipeline completo y la telemetría verificada en cada ejecución |
+| Dificultad o bloqueo | Quedan en rojo por pendientes de los grupos: `secrets` en G04 (rotar secretos) y `unit-tests` en G13 (mergear RF-5.5) |
+| Siguiente acción | Tablero preliminar en Grafana Cloud |
+
+### 28/11/2026 - Tablero preliminar de M5 y envío de datos a Grafana Cloud
+
+- Se armó el tablero de M5 como archivo JSON (`devops/tablero-m5.json`, igual en los dos
+  repositorios), con un selector para ver G04, G13 o las dos implementaciones juntas:
+  - **Negocio:** las tres métricas propias del módulo (tiempo hasta la asignación, tasa de asignación
+    y tasa de aceptación de ofertas), más solicitudes creadas, cerradas y ofertas finalizadas por
+    resultado.
+  - **Técnico:** requests por segundo, latencia p50/p95/p99, errores 5xx (sin contar los 409 y 410 de
+    la competencia entre conductores), latencia por endpoint, respuestas por código, latencia y
+    respuestas de cada módulo dependiente, CPU y memoria.
+  - **Diagnóstico:** trazas recientes y logs, para ir de un pico a la operación concreta.
+- Se validó contra un `otel-lgtm` local con tráfico de las dos implementaciones: todos los paneles
+  técnicos, las trazas y los logs muestran datos de G04 y G13. De los paneles de negocio solo tiene
+  datos el de solicitudes creadas (G13); los demás se completan cuando los grupos registren sus
+  métricas. El tablero se importó en Grafana sin errores.
+- Se agregó en los dos repositorios un workflow manual (`telemetria-cloud.yml`) que levanta la app
+  como el job `e2e` y repite el flujo E2E durante N minutos mandando la telemetría a Grafana Cloud,
+  con la credencial guardada como secret de GitHub.
+- En Grafana Cloud, el botón "Test connection" del asistente de OpenTelemetry todavía da error porque
+  nadie le mandó datos: el CI manda la telemetría a un `otel-lgtm` interno. Va a pasar cuando corra
+  el workflow nuevo.
+- La cuenta muestra un aviso de "trial" de 14 días. La documentación oficial no explica qué pasa al
+  terminar; sí confirma que el plan Free no vence y que admite hasta 10 tableros con 14 días de
+  retención. Por eso el tablero queda versionado en los repositorios y las evidencias se exportan
+  apenas se generan.
+- Al repetir el E2E de G04 varias veces seguidas, una vuelta de cada diez cortó los pedidos del
+  último flujo del lado de k6 (no llegaron a la app). No pasa en la ejecución normal del CI; se va a
+  revisar en las pruebas de carga del Hito 3.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04 y G13) |
+| Objetivo | Tablero preliminar de observabilidad (Hito 2) y datos reales en Grafana Cloud |
+| Decisiones/acuerdos | Un solo tablero para las dos implementaciones, versionado como JSON en los repositorios. Envío a Grafana Cloud desde un workflow manual de GitHub Actions, para que la credencial no salga de GitHub |
+| Repositorio/issue/PR | G04 y G13: branch `devops/grafana` (PR a abrir) |
+| Evidencia | Validación local de las consultas del tablero (todos los paneles técnicos con datos de `m5/m5-g04` y `m5/m5-g13`; 50 trazas y 200 logs de las dos implementaciones) |
+| Resultado | Tablero listo y probado; workflow de envío listo |
+| Dificultad o bloqueo | Los paneles de negocio dependen de que los grupos registren sus métricas. El botón "Run workflow" aparece recién cuando el workflow está en `main` |
+| Siguiente acción | Mergear los PR, correr el workflow en los dos repositorios, importar el tablero en Grafana Cloud y exportar las capturas |
+
 ## Carga y cierre

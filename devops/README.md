@@ -14,6 +14,7 @@ Dockerfile, .dockerignore      imagen del backend
 devops/
 ├── bitacora.md                bitácora compartida DevOps <-> Desarrollo (igual en G04 y G13)
 ├── contrato-devops-m5.md      contrato común de salud, telemetría y logs (igual en G04 y G13)
+├── tablero-m5.json            tablero de Grafana de M5 (igual en G04 y G13)
 ├── ci/
 │   ├── junit_summary.py       resumen de tests (JUnit) en la página de la ejecución (igual en G13)
 │   ├── sarif_gate.py          Quality Gate de SAST sobre los resultados de CodeQL (igual en G13)
@@ -158,6 +159,27 @@ proyecto de investigación (es un valor aleatorio del protocolo WebSocket, no un
 `INTERNAL_API_TOKEN` y un `KEYCLOAK_ADMIN_CLIENT_SECRET` reales (commit `20b617c`, 25/11). Hay que
 **rotarlos** (generar valores nuevos donde se usen) y dejar en los `.env.example` valores de
 ejemplo. Sacarlos del archivo no alcanza, porque siguen en el historial de git (RNF-06).
+
+## Tablero de Grafana y envío a Grafana Cloud
+
+**Tablero:** `devops/tablero-m5.json` (igual en G04 y G13). Un solo tablero para las dos
+implementaciones, con el selector *Implementación* para ver G04, G13 o las dos juntas:
+
+- **Negocio:** las tres métricas propias del módulo (tiempo hasta la asignación, tasa de asignación y
+  tasa de aceptación de ofertas), más solicitudes creadas, cerradas y ofertas finalizadas por
+  resultado.
+- **Técnico:** requests por segundo, latencia p50/p95/p99, errores 5xx, latencia por endpoint,
+  respuestas por código, latencia y respuestas de cada módulo dependiente, CPU y memoria.
+- **Diagnóstico:** trazas recientes (Tempo) y logs (Loki), para ir de un pico a la operación concreta.
+
+Para importarlo: en Grafana, *Dashboards → New → Import*, subir el JSON y elegir las fuentes de datos
+de Prometheus, Tempo y Loki. Funciona igual en Grafana Cloud y en el `otel-lgtm` local.
+
+**Envío a Grafana Cloud:** el workflow manual `.github/workflows/telemetria-cloud.yml` (*Actions →
+Telemetría a Grafana Cloud → Run workflow*) levanta la app como el job `e2e` y repite el flujo E2E
+durante los minutos indicados (`devops/ci/generar_trafico.sh`), mandando métricas, trazas y logs a
+Grafana Cloud. Usa la variable `OTEL_EXPORTER_OTLP_ENDPOINT` y el secret `OTEL_EXPORTER_OTLP_HEADERS`
+del repositorio: la credencial nunca sale de GitHub.
 
 ## Correr el E2E localmente
 
