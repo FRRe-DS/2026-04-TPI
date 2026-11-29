@@ -44,8 +44,10 @@ arquitectura integrada están en la sección siguiente.
 envía sus operaciones a esta API; el backend persiste solicitudes con Prisma,
 coordina el despacho por tandas y procesa respuestas de conductores. Las
 llamadas a M3, M4, M6 y M7 se configuran por variables de entorno. Las rutas
-que los contratos externos aún no fijan deben completarse antes de iniciar el
-servidor.
+del contrato se publican con el prefijo `/api/v1` (por ejemplo,
+`POST /api/v1/solicitudes`); `/health` y `/health/ready` quedan en la raíz. Las
+rutas que los contratos externos aún no fijan deben completarse antes de iniciar
+el servidor.
 
 ## Iniciar el backend integrado
 

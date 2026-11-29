@@ -1,0 +1,167 @@
+# Telemetría de M5 (G04) hacia Grafana Cloud - equipo DevOps (Grupo 5).
+#
+# Se ejecuta a mano (Actions → "Telemetría a Grafana Cloud" → Run workflow). Levanta la app como el
+# job e2e del CI (MySQL real + mocks de M1, M2, M3, M4, M6, M7 y M8) y repite el flujo E2E durante los
+# minutos indicados, mandando métricas, trazas y logs a Grafana Cloud. Alimenta el tablero del módulo.
+#
+# Usa la variable OTEL_EXPORTER_OTLP_ENDPOINT y el secret OTEL_EXPORTER_OTLP_HEADERS del repositorio:
+# la credencial nunca sale de GitHub. Ver devops/contrato-devops-m5.md.
+
+name: Telemetría a Grafana Cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutos:
+        description: Minutos de tráfico (flujo E2E repetido)
+        default: "10"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telemetria-cloud
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12" # solo para los scripts de devops/ci
+  K6_VERSION: "2.4.0"
+  WIREMOCK_IMAGE: wiremock/wiremock:3.13.2
+
+jobs:
+  telemetria:
+    name: telemetria-cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      mysql:
+        image: mysql:8.4
+        # Credenciales descartables: la base existe solo durante este job.
+        env:
+          MYSQL_ROOT_PASSWORD: root_ci
+          MYSQL_DATABASE: despacho
+          MYSQL_USER: m5_user
+          MYSQL_PASSWORD: m5_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      PORT: "3001"
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: m5_user
+      DB_PASSWORD: m5_ci
+      DB_NAME: despacho
+      MOCKS_URL: http://127.0.0.1:8089
+      KEYCLOAK_URL: http://127.0.0.1:8089
+      KEYCLOAK_REALM: ds-2026-realm
+      KEYCLOAK_ISSUER: http://127.0.0.1:8089/realms/ds-2026-realm # para m1_tokens_prueba.py
+      KEYCLOAK_AUDIENCE: m5-g04
+      JWT_AUDIENCE: m5-g04
+      M5_SERVICE_CLIENT_ID: m5-g04
+      M5_SERVICE_CLIENT_SECRET: descartable-ci # el mock no lo valida
+      M2_URL: http://127.0.0.1:8089
+      M2_TOKEN: token-de-servicio-ci
+      M3_URL: http://127.0.0.1:8089
+      M3_TOKEN: token-de-servicio-ci
+      M4_URL: http://127.0.0.1:8089
+      M4_TOKEN: token-de-servicio-ci
+      M6_URL: http://127.0.0.1:8089
+      M6_TOKEN: token-de-servicio-ci
+      M7_URL: http://127.0.0.1:8089
+      M8_URL: http://127.0.0.1:8089
+      M9_URL: http://127.0.0.1:8089
+      BASE_URL: http://127.0.0.1:3001
+      # OpenTelemetry según devops/contrato-devops-m5.md, hacia Grafana Cloud.
+      OTEL_SERVICE_NAME: m5-g04
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=m5,service.version=${{ github.sha }},deployment.environment.name=ci,m5.impl=G04
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
+      OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+      OTEL_LOG_LEVEL: warn # para que los errores del exportador queden en el log
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Credencial de Grafana Cloud
+        run: |
+          if [ -z "$OTEL_EXPORTER_OTLP_ENDPOINT" ] || [ -z "$OTEL_EXPORTER_OTLP_HEADERS" ]; then
+            echo "::error::Faltan la variable OTEL_EXPORTER_OTLP_ENDPOINT o el secret OTEL_EXPORTER_OTLP_HEADERS del repositorio"
+            exit 1
+          fi
+          echo "Destino: $OTEL_EXPORTER_OTLP_ENDPOINT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Instalar dependencias
+        run: |
+          npm ci --no-audit --no-fund
+          npm run db:generate
+          pip install "pyjwt[crypto]"
+
+      - name: Token interno descartable (INTERNAL_API_TOKEN)
+        run: |
+          TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$TOKEN"
+          echo "INTERNAL_API_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+
+      - name: Levantar mocks de M1, M2, M3, M4, M6, M7 y M8 (WireMock)
+        run: |
+          docker run -d --name mocks -p 8089:8080 \
+            -v "$PWD/devops/mocks:/home/wiremock:ro" \
+            "$WIREMOCK_IMAGE"
+          timeout 60 bash -c 'until curl -fsS "$MOCKS_URL/__admin/mappings" >/dev/null; do sleep 1; done'
+
+      - name: Clave y tokens de prueba de M1 (reemplazo de Keycloak)
+        run: python devops/ci/m1_tokens_prueba.py --mock "$MOCKS_URL" >> "$GITHUB_ENV"
+
+      - name: Crear el esquema en MySQL (prisma db push)
+        run: npm run db:push
+
+      - name: Levantar M5 (con devops/otel/telemetria.cjs, hacia Grafana Cloud)
+        run: |
+          mkdir -p reports
+          nohup node --require ./devops/otel/telemetria.cjs src/main.js > reports/m5.log 2>&1 &
+          timeout 60 bash -c 'until curl -fsS "$BASE_URL/health/ready" >/dev/null; do sleep 1; done'
+
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: ${{ env.K6_VERSION }}
+
+      - name: Generar tráfico (flujo E2E repetido)
+        env:
+          MINUTOS: ${{ inputs.minutos }}
+        run: bash devops/ci/generar_trafico.sh "$MINUTOS"
+
+      - name: Esperar el último envío de métricas
+        run: sleep 30
+
+      - name: Errores de exportación
+        if: ${{ always() }}
+        run: |
+          # Se guarda la salida de grep en un archivo: con "grep | head" la condición
+          # tomaría el resultado de head, que siempre es exitoso.
+          grep -iE "OTLPExporterError|Failed to export|export.*(error|fail)" reports/m5.log > reports/errores-export.txt || true
+          if [ -s reports/errores-export.txt ]; then
+            head -20 reports/errores-export.txt
+            echo "::warning::Hubo errores al exportar a Grafana Cloud (ver arriba)"
+          else
+            echo "Sin errores de exportación en el log de M5"
+          fi

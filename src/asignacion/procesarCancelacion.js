@@ -9,6 +9,7 @@ const { validarDependencias } = require("./puertos");
 const { liberarCandidatosPendientes } = require("./liberacion");
 const { conReintentoPorDeadlock, conTimeout } = require("./transacciones");
 const { EstadoBusqueda, TipoEvento } = require("../comun/estados");
+const { registrarOfertasFinalizadas } = require("../comun/metricas");
 
 async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_POR_CLIENTE" }, deps) {
   validarDependencias(deps);
@@ -39,6 +40,9 @@ async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_P
       return cerradas;
     })
   );
+
+  // Métrica (contrato DevOps §4.2): ofertas pendientes que se cerraron por la cancelación.
+  registrarOfertasFinalizadas({ resultado: "cancelada", cantidad: canceladas.length });
 
   const avisosFallidos = [];
   const intentar = async (nombre, fn) => {
