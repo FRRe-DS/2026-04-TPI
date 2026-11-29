@@ -4,8 +4,11 @@ const { crearOutboxM8 } = require("../../src/integraciones/m8Outbox");
 
 function crearPrismaFalso() {
   const filas = new Map();
+  const eventosHistorial = [];
   return {
     filas,
+    eventosHistorial,
+    evento: { create: async ({ data }) => { eventosHistorial.push(data); return data; } },
     notificacionM8: {
       upsert: async ({ where, create }) => {
         const key = `${where.solicitudId_requestIdM6_tipo.solicitudId}:${where.solicitudId_requestIdM6_tipo.requestIdM6}:${where.solicitudId_requestIdM6_tipo.tipo}`;
@@ -19,7 +22,7 @@ function crearPrismaFalso() {
         f.solicitudId === where.solicitudId &&
         f.requestIdM6 === where.requestIdM6 &&
         f.tipo === where.tipo &&
-        f.estado !== where.estado.not
+        f.estado === where.estado
       ) || null,
       updateMany: async ({ where, data }) => {
         const fila = [...filas.values()].find((f) => f.eventoId === where.eventoId && f.estado === where.estado);
@@ -31,54 +34,107 @@ function crearPrismaFalso() {
   };
 }
 
-const datos = {
-  solicitudId: "s1",
-  requestIdM6: "r1",
-  viajeId: "v1",
-  conductorId: "c1",
-  datosViaje: {
-    clienteId: "client-1",
-    clienteEmail: "cliente@example.test",
-    reservaId: null,
-    tipoVehiculo: "AUTO",
-    costo: 1200,
-    moneda: "ARS",
-    creadaEn: new Date("2026-11-26T10:00:00.000Z"),
-  },
+const datosViaje = {
+  clienteId: "client-1",
+  clienteEmail: "cliente@example.test",
+  reservaId: null,
+  tipoVehiculo: "AUTO",
+  costo: 1200,
+  moneda: "ARS",
+  creadaEn: new Date("2026-11-26T10:00:00.000Z"),
 };
 
-describe("outbox de eventos de viaje a M8", () => {
-  test("encola los tipos que M8 acepta con ids y referencias válidas", async () => {
+function crear(prisma, extra = {}) {
+  return crearOutboxM8({
+    prisma,
+    clienteM8: { post: async () => {} },
+    obtenerToken: async () => "token",
+    reloj: () => new Date("2026-11-26T12:00:00.000Z"),
+    ...extra,
+  });
+}
+
+describe("outbox de hitos de la solicitud a M8 (contrato v1.5.3)", () => {
+  test("VIAJE_SOLICITADO: lleva solicitudId, sin viajeId, con cliente PUSH+EMAIL y fecha de creación", async () => {
     const prisma = crearPrismaFalso();
-    const outbox = crearOutboxM8({
-      prisma,
-      clienteM8: { post: async () => {} },
-      obtenerToken: async () => "token",
-      reloj: () => new Date("2026-11-26T12:00:00.000Z"),
-    });
+    await crear(prisma).encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
+    const [fila] = [...prisma.filas.values()];
+    assert.equal(fila.tipo, "VIAJE_SOLICITADO");
+    assert.equal(fila.cuerpo.solicitudId, "s1");
+    assert.equal(fila.cuerpo.viajeId, undefined);
+    assert.equal(fila.cuerpo.origen, "M5");
+    assert.equal(fila.cuerpo.ocurridoEn, "2026-11-26T10:00:00.000Z");
+    assert.deepEqual(fila.cuerpo.destinatarios, [
+      { usuarioId: "client-1", rol: "CLIENTE", email: "cliente@example.test", canalesPreferidos: ["PUSH", "EMAIL"] },
+    ]);
+    assert.deepEqual(fila.cuerpo.detalle, { tipoVehiculo: "AUTO", importe: { monto: 1200, moneda: "ARS" } });
+  });
 
-    await outbox.encolarEventosViaje(datos);
-    const filas = [...prisma.filas.values()];
+  test("viaje desde reserva: el cliente va solo por PUSH, sin email, y se informa reservaId", async () => {
+    const prisma = crearPrismaFalso();
+    await crear(prisma).encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje: { ...datosViaje, reservaId: "r9" } });
+    const [fila] = [...prisma.filas.values()];
+    assert.equal(fila.cuerpo.reservaId, "r9");
+    assert.deepEqual(fila.cuerpo.destinatarios, [{ usuarioId: "client-1", rol: "CLIENTE", canalesPreferidos: ["PUSH"] }]);
+  });
 
-    assert.deepEqual(filas.map((f) => f.tipo), ["VIAJE_SOLICITADO", "VIAJE_ASIGNADO"]);
-    assert.ok(filas.every((f) => f.cuerpo.viajeId === "v1" && f.cuerpo.origen === "M5"));
-    assert.equal(filas[0].cuerpo.ocurridoEn, "2026-11-26T10:00:00.000Z");
-    assert.equal(filas[1].cuerpo.detalle.conductorId, undefined);
-    assert.equal(filas[1].cuerpo.destinatarios[0].email, "cliente@example.test");
+  test("VIAJE_ASIGNADO: agrega al conductor por PUSH y exige conductorId", async () => {
+    const prisma = crearPrismaFalso();
+    const outbox = crear(prisma);
+    await assert.rejects(() => outbox.encolarHito({ tipo: "VIAJE_ASIGNADO", solicitudId: "s1", datosViaje }), /conductor/);
+    await outbox.encolarHito({ tipo: "VIAJE_ASIGNADO", solicitudId: "s1", datosViaje, conductorId: "c1" });
+    const [fila] = [...prisma.filas.values()];
+    assert.deepEqual(fila.cuerpo.destinatarios.map((d) => [d.rol, d.usuarioId, d.canalesPreferidos]), [
+      ["CLIENTE", "client-1", ["PUSH", "EMAIL"]],
+      ["CONDUCTOR", "c1", ["PUSH"]],
+    ]);
+    assert.equal(fila.cuerpo.viajeId, undefined); // M6 todavía puede no haber creado el viaje
+  });
+
+  test("viajeId solo se incluye si ya existe", async () => {
+    const prisma = crearPrismaFalso();
+    await crear(prisma).encolarHito({ tipo: "VIAJE_ASIGNADO", solicitudId: "s1", datosViaje, conductorId: "c1", viajeId: "v1" });
+    assert.equal([...prisma.filas.values()][0].cuerpo.viajeId, "v1");
+  });
+
+  test("SOLICITUD_CANCELADA lleva motivo solo si se informó; BUSQUEDA_SIN_CONDUCTOR no lleva importe de cancelación", async () => {
+    const prisma = crearPrismaFalso();
+    const outbox = crear(prisma);
+    await outbox.encolarHito({ tipo: "SOLICITUD_CANCELADA", solicitudId: "s1", datosViaje, motivo: "me arrepentí" });
+    await outbox.encolarHito({ tipo: "SOLICITUD_CANCELADA", solicitudId: "s2", datosViaje });
+    await outbox.encolarHito({ tipo: "BUSQUEDA_SIN_CONDUCTOR", solicitudId: "s3", datosViaje });
+    const por = Object.fromEntries([...prisma.filas.values()].map((f) => [f.solicitudId, f.cuerpo]));
+    assert.equal(por.s1.detalle.motivo, "me arrepentí");
+    assert.equal(por.s1.detalle.importe, undefined);
+    assert.equal(por.s2.detalle.motivo, undefined);
+    assert.equal(por.s3.tipo, "BUSQUEDA_SIN_CONDUCTOR");
+  });
+
+  test("tipos que no son de M5 (VIAJE_CANCELADO, FINALIZADO...) se rechazan", async () => {
+    const outbox = crear(crearPrismaFalso());
+    await assert.rejects(() => outbox.encolarHito({ tipo: "VIAJE_CANCELADO", solicitudId: "s1", datosViaje }), /desconocido/);
+  });
+
+  test("encolar el mismo hito dos veces no duplica el aviso", async () => {
+    const prisma = crearPrismaFalso();
+    const outbox = crear(prisma);
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
+    assert.equal(prisma.filas.size, 1);
   });
 
   test("respeta el orden VIAJE_SOLICITADO antes de VIAJE_ASIGNADO", async () => {
     const prisma = crearPrismaFalso();
     const llamadas = [];
-    const outbox = crearOutboxM8({
-      prisma,
-      clienteM8: { post: async (_ruta, cuerpo) => { llamadas.push(cuerpo.tipo); } },
-      obtenerToken: async () => "token",
-      reloj: () => new Date("2026-11-26T12:00:00.000Z"),
-    });
-    await outbox.encolarEventosViaje(datos);
-
-    assert.deepEqual(await outbox.ciclo(), { enviadas: 2, reintentadas: 0, fallidas: 0 });
+    const outbox = crear(prisma, { clienteM8: { post: async (_ruta, cuerpo) => { llamadas.push(cuerpo.tipo); } } });
+    // Se encolan al revés a propósito.
+    await outbox.encolarHito({ tipo: "VIAJE_ASIGNADO", solicitudId: "s1", datosViaje, conductorId: "c1" });
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
+    const [asignado] = [...prisma.filas.values()];
+    asignado.creadoEn = new Date(0);
+    assert.deepEqual(await outbox.ciclo(), { enviadas: 1, reintentadas: 0, fallidas: 0 }); // sale solo SOLICITADO
+    assert.deepEqual(llamadas, ["VIAJE_SOLICITADO"]);
+    assert.deepEqual(await outbox.ciclo(), { enviadas: 1, reintentadas: 0, fallidas: 0 });
     assert.deepEqual(llamadas, ["VIAJE_SOLICITADO", "VIAJE_ASIGNADO"]);
   });
 
@@ -87,8 +143,7 @@ describe("outbox de eventos de viaje a M8", () => {
     const ids = [];
     let falla = true;
     let ahora = new Date("2026-11-26T12:00:00.000Z");
-    const outbox = crearOutboxM8({
-      prisma,
+    const outbox = crear(prisma, {
       clienteM8: {
         post: async (_ruta, cuerpo) => {
           ids.push(cuerpo.eventoId);
@@ -98,15 +153,29 @@ describe("outbox de eventos de viaje a M8", () => {
           }
         },
       },
-      obtenerToken: async () => "token",
       logger: { error() {} },
       reloj: () => ahora,
     });
-    await outbox.encolarEventosViaje(datos);
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
 
     assert.equal((await outbox.ciclo()).reintentadas, 1);
     ahora = new Date(ahora.getTime() + 2000);
-    assert.equal((await outbox.ciclo()).enviadas, 2);
+    assert.equal((await outbox.ciclo()).enviadas, 1);
     assert.equal(ids[0], ids[1]);
+  });
+
+  test("un rechazo definitivo de M8 (422) registra ERROR_INTEGRACION no reintentable en el historial", async () => {
+    const prisma = crearPrismaFalso();
+    const outbox = crear(prisma, {
+      clienteM8: { post: async () => { throw Object.assign(new Error("Respuesta 422"), { estado: 422 }); } },
+      logger: { error() {} },
+    });
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s1", datosViaje });
+    assert.deepEqual(await outbox.ciclo(), { enviadas: 0, reintentadas: 0, fallidas: 1 });
+    assert.equal(prisma.eventosHistorial.length, 1);
+    assert.equal(prisma.eventosHistorial[0].solicitudId, "s1");
+    assert.match(prisma.eventosHistorial[0].detalle, /^Error de integración/);
+    assert.match(prisma.eventosHistorial[0].detalle, /M8/);
+    assert.match(prisma.eventosHistorial[0].detalle, /no reintentable/);
   });
 });

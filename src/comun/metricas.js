@@ -111,6 +111,7 @@ const DESTINO_DE_AVISO = Object.freeze({
   liberarConductores: "m4",
   reservarConductor: "m4",
   resultadoReservaM9: "m9",
+  hitoM8: "m8",
   eventoM8: "m8",
   busquedaAgotada: "interno",
 });

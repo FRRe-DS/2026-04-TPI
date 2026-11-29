@@ -3,12 +3,12 @@ const assert = require("node:assert/strict");
 
 const { crearNotificaciones } = require("../../src/asignacion");
 
-describe("Avisos a M3, M4 y M6", () => {
+describe("Avisos a M3, M4 y M6 (contrato v1.5.3)", () => {
   const rutas = {
-    m3EnviarOfertas: () => "/m3/ofertas",
-    m6ConductorAsignado: () => "/m6/viajes",
-    m4ReservarConductor: ({ conductorId }) => `/m4/reserva/${conductorId}`,
-    m4LiberarConductor: ({ conductorId }) => `/m4/${conductorId}`,
+    m3EnviarOfertas: () => "/m3/lotes",
+    m6ConductorAsignado: () => "/m6/trips",
+    m4ReservarConductor: () => "/m4/reserva",
+    m4LiberarConductor: () => "/m4/liberacion",
   };
   const vacio = { post: async () => ({ id: "trip-1" }) };
   const crear = (clientes = {}) => crearNotificaciones({ clienteM3: vacio, clienteM4: vacio, clienteM6: vacio, rutas, ...clientes });
@@ -32,12 +32,12 @@ describe("Avisos a M3, M4 y M6", () => {
     await notif.conductorAsignado({ solicitudId: "s1", conductorId: "c1", ofertaId: "o1", solicitud: solBase, vehiculoId: "veh-1" });
     await notif.liberarConductores([{ solicitudId: "s1", conductorId: "c2" }]);
     assert.deepEqual(reqs.map((l) => [l.nom, l.ruta, l.clave]), [
-      ["m6", "/m6/viajes", "viaje:s1"],
-      ["m4", "/m4/c2", "liberar:s1:c2"],
+      ["m6", "/m6/trips", "viaje:s1"],
+      ["m4", "/m4/liberacion", "liberar:s1:c2"],
     ]);
   });
 
-  test("hacia M4 viaja estado_temporal LIBERADO y solicitud_id de a uno", async () => {
+  test("hacia M4 la liberación lleva conductor_id y solicitud_id, de a uno", async () => {
     const reqs = [];
     const notif = crear({ clienteM4: { post: async (ruta, cuerpo) => { reqs.push(cuerpo); } } });
     const lib = await notif.liberarConductores([
@@ -46,17 +46,17 @@ describe("Avisos a M3, M4 y M6", () => {
     ]);
     assert.deepEqual(lib, ["c2", "c5"]);
     assert.deepEqual(reqs, [
-      { estado_temporal: "LIBERADO", solicitud_id: "s1" },
-      { estado_temporal: "LIBERADO", solicitud_id: "s1" },
+      { conductor_id: "c2", solicitud_id: "s1" },
+      { conductor_id: "c5", solicitud_id: "s1" },
     ]);
   });
 
   describe("reserva de un conductor en M4 (antes de ofertarle)", () => {
-    test("hacia M4 viaja estado_temporal RESERVADO, con una clave de idempotencia estable", async () => {
+    test("hacia M4 viaja solo conductor_id, con una clave de idempotencia estable", async () => {
       const reqs = [];
       const notif = crear({ clienteM4: { post: async (ruta, cuerpo, op) => { reqs.push({ ruta, cuerpo, clave: op.claveIdempotencia }); } } });
       assert.equal(await notif.reservarConductor({ solicitudId: "s1", conductorId: "c1" }), true);
-      assert.deepEqual(reqs, [{ ruta: "/m4/reserva/c1", cuerpo: { estado_temporal: "RESERVADO", solicitud_id: "s1" }, clave: "reservar:s1:c1" }]);
+      assert.deepEqual(reqs, [{ ruta: "/m4/reserva", cuerpo: { conductor_id: "c1" }, clave: "reservar:s1:c1" }]);
     });
 
     test("409 de M4 (otra solicitud lo reservó antes) = no reservado, sin lanzar error", async () => {
@@ -75,7 +75,7 @@ describe("Avisos a M3, M4 y M6", () => {
   });
 
   test("si falla con alguno, el error indica cuáles SÍ se liberaron", async () => {
-    const clienteM4 = { post: async (ruta) => { if (ruta.endsWith("/c2")) throw new Error("M4 caído"); } };
+    const clienteM4 = { post: async (ruta, cuerpo) => { if (cuerpo.conductor_id === "c2") throw new Error("M4 caído"); } };
     await assert.rejects(
       () => crear({ clienteM4 }).liberarConductores([
         { solicitudId: "s", conductorId: "c1" },
@@ -95,31 +95,33 @@ describe("Avisos a M3, M4 y M6", () => {
       venceEn: new Date("2026-10-20T12:05:00Z"),
     };
 
-    test("el cuerpo va en camelCase, una llamada por oferta", async () => {
+    test("una sola llamada por tanda, con el lote en snake_case", async () => {
       const reqs = [];
       const notif = crear({ clienteM3: { post: async (ruta, cuerpo, op) => { reqs.push({ ruta, cuerpo, clave: op.claveIdempotencia }); } } });
       await notif.enviarOfertas(dto);
-      assert.equal(reqs.length, 2);
-      assert.equal(reqs[0].ruta, "/m3/ofertas");
+      assert.equal(reqs.length, 1);
+      assert.equal(reqs[0].ruta, "/m3/lotes");
       assert.deepEqual(reqs[0].cuerpo, {
-        offerId: "o1",
-        driverId: "c1",
-        requestId: "s1",
-        pickupAddress: "-27.45, -58.98",
-        destinationAddress: "-27.47, -58.83",
-        vehicleType: "AUTO",
-        expiresAt: "2026-10-20T12:05:00.000Z",
+        solicitud_id: "s1",
+        origen_latitud: -27.45,
+        origen_longitud: -58.98,
+        destino_latitud: -27.47,
+        destino_longitud: -58.83,
+        tipo_vehiculo: "AUTO",
+        ofertas: [{ oferta_id: "o1", conductor_id: "c1" }, { oferta_id: "o2", conductor_id: "c2" }],
+        vence_en: "2026-10-20T12:05:00.000Z",
       });
     });
 
-    test("repetir el envío usa las mismas claves de idempotencia por oferta", async () => {
+    test("repetir el envío (aunque cambie el orden) usa la misma clave de idempotencia del lote", async () => {
       const clv1 = [];
       const clv2 = [];
       const n1 = crear({ clienteM3: { post: async (_r, _c, op) => { clv1.push(op.claveIdempotencia); } } });
       const n2 = crear({ clienteM3: { post: async (_r, _c, op) => { clv2.push(op.claveIdempotencia); } } });
       await n1.enviarOfertas(dto);
       await n2.enviarOfertas({ ...dto, ofertas: [...dto.ofertas].reverse() });
-      assert.deepEqual(clv1.sort(), clv2.sort());
+      assert.equal(clv1.length, 1);
+      assert.deepEqual(clv1, clv2);
     });
 
     test("sin ofertas no se llama a M3; si M3 falla, el error le llega a quien envía (para reintentar)", async () => {
@@ -128,6 +130,76 @@ describe("Avisos a M3, M4 y M6", () => {
       await assert.rejects(() => notif.enviarOfertas({ ...dto, ofertas: [] }), /No hay ofertas/);
       assert.equal(cant, 0);
       await assert.rejects(() => notif.enviarOfertas(dto), /M3 caído/);
+    });
+  });
+
+  describe("alta del viaje en M6", () => {
+    const completo = (extra = {}) => ({ solicitudId: "s1", conductorId: "c1", solicitud: { ...solBase, reservaId: "r1" }, ...extra });
+
+    test("el cuerpo usa el solicitud_id como requestId y el tipo de vehículo de M6", async () => {
+      const reqs = [];
+      const notif = crear({
+        clienteM6: { post: async (ruta, cuerpo) => { reqs.push({ ruta, cuerpo }); return { id: "trip-9" }; } },
+        obtenerVehiculoConductor: async () => ({ vehiculoId: "veh-7" }),
+      });
+      assert.equal(await notif.conductorAsignado(completo()), "trip-9");
+      assert.deepEqual(reqs[0].cuerpo, {
+        requestId: "s1",
+        reservationId: "r1",
+        clientId: "cli-1",
+        driverId: "c1",
+        vehicleId: "veh-7",
+        vehicleType: "CAR",
+        originLatitude: -27.45,
+        originLongitude: -58.98,
+        destinationLatitude: -27.47,
+        destinationLongitude: -58.83,
+      });
+    });
+
+    test("MOTO viaja como MOTORCYCLE", async () => {
+      const reqs = [];
+      const notif = crear({ clienteM6: { post: async (_r, cuerpo) => { reqs.push(cuerpo); return { id: "t" }; } } });
+      await notif.conductorAsignado(completo({ vehiculoId: "v", solicitud: { ...solBase, tipoVehiculo: "MOTO" } }));
+      assert.equal(reqs[0].vehicleType, "MOTORCYCLE");
+    });
+
+    test("si M3 no informa el vehículo o falla, se registra ERROR_INTEGRACION (m3) y se relanza", async () => {
+      const errores = [];
+      const notif = crear({
+        obtenerVehiculoConductor: async () => { throw new Error("M3 caído"); },
+        registrarErrorIntegracion: async (d) => { errores.push(d); },
+      });
+      await assert.rejects(() => notif.conductorAsignado(completo()), /M3 caído/);
+      assert.equal(errores.length, 1);
+      assert.equal(errores[0].destino, "m3");
+      assert.equal(errores[0].solicitudId, "s1");
+    });
+
+    test("un 409 de M6 es terminal: noReintentar y queda registrado como no reintentable", async () => {
+      const errores = [];
+      const notif = crear({
+        clienteM6: { post: async () => { throw Object.assign(new Error("Respuesta 409"), { estado: 409 }); } },
+        registrarErrorIntegracion: async (d) => { errores.push(d); },
+      });
+      await assert.rejects(
+        () => notif.conductorAsignado(completo({ vehiculoId: "v" })),
+        (err) => err.noReintentar === true
+      );
+      assert.equal(errores[0].destino, "m6");
+      assert.equal(errores[0].noReintentar, true);
+    });
+
+    test("un fallo de M6 reintentable no marca noReintentar", async () => {
+      const notif = crear({ clienteM6: { post: async () => { throw Object.assign(new Error("Respuesta 503"), { estado: 503 }); } } });
+      await assert.rejects(
+        () => notif.conductorAsignado(completo({ vehiculoId: "v" })),
+        (err) => !err.noReintentar
+      );
+    });
+
+    test("ya no encola eventos para M8 al asignar (M8 se avisa en la aceptación)", async () => {
+      assert.equal(crear().encolarEventosM8, undefined);
     });
   });
 

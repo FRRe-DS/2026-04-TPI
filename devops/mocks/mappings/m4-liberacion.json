@@ -1,0 +1,22 @@
+{
+  "name": "M4 POST /api/v1/liberacion - liberación de un conductor (contrato M5 v1.5.3 de G04, x-integraciones.M4: { conductor_id, solicitud_id }; la ruta está 'a acordar con M4' y es el valor provisorio de G04, M4_RUTA_LIBERAR)",
+  "request": {
+    "method": "POST",
+    "urlPath": "/api/v1/liberacion",
+    "bodyPatterns": [
+      { "matchesJsonPath": "$.conductor_id" },
+      { "matchesJsonPath": "$.solicitud_id" }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "conductor_id": "{{jsonPath request.body '$.conductor_id'}}",
+      "solicitud_id": "{{jsonPath request.body '$.solicitud_id'}}",
+      "estado_temporal": "LIBERADO",
+      "actualizado_en": "{{now}}"
+    },
+    "transformers": ["response-template"]
+  }
+}

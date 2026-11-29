@@ -214,7 +214,8 @@ describe("Asignación única de punta a punta por HTTP", () => {
 
     const primero = await post(ruta1, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: token() });
     assert.equal(primero.status, 200);
-    assert.equal((await primero.json()).resultado, "asignada");
+    // Contrato v1.5.3: 200 { repetida }. Que el segundo conductor reciba 409 prueba que la asignación quedó firme.
+    assert.deepEqual(await primero.json(), { repetida: false });
 
     const segundo = await post(ruta2, { cuerpo: cuerpoOferta(OFERTA_2), jwtToken: token({ conductor_id: "cond-2" }) });
     assert.equal(segundo.status, 409);

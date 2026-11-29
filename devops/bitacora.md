@@ -860,3 +860,53 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
 | Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
 | Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas |
+
+### 29/11/2026 - Mocks y E2E de G04 al día con el contrato M5 v1.5.3
+
+- El E2E de G04 empezó a fallar, también en el PR #10, que solo agrega reportes. Se reprodujo en
+  local y la causa está en `main`: G04 adaptó las integraciones a su contrato M5 v1.5.3
+  (`d4ff529`, `docs/openapi-m5-actualizado-v1.5.3.yml`), y los mocks y el E2E de DevOps esperaban
+  las rutas anteriores:
+
+| Módulo | Antes | Desde v1.5.3 |
+|---|---|---|
+| M4, reserva | `POST /api/v1/conductores/{id}/reserva` con `estado_temporal` | `POST /reserva` con `{ conductor_id }` |
+| M4, liberación | La misma ruta de la reserva, con `LIBERADO` | `POST /api/v1/liberacion` con `{ conductor_id, solicitud_id }` (ruta provisoria, "a acordar con M4") |
+| M3, ofertas | Una oferta por conductor a `POST /api/v1/integration/m5/offers` | Un lote por tanda a `POST /api/v1/solicitudes/ofertas/lotes` |
+| M3, vehículo | `POST /api/v1/integration/drivers/dispatch-info` | `GET /api/v1/conductores/{id}/estado` (`id_vehiculo_activo`) |
+
+- Se actualizaron los mocks:
+  - `m4-reserva.json`, `m3-enviar-ofertas.json` y los nuevos `m4-liberacion.json` y
+    `m3-estado-conductor.json`;
+  - se quitó `m3-datos-despacho.json`, que ya no usa nadie.
+- Se actualizó el E2E:
+  - la reserva se cuenta por conductor, porque ya no lleva la solicitud;
+  - el lote de M3 se verifica por contenido, con una oferta por candidato (nueva función
+    `cuerpos()` en `devops/k6/lib/mocks.js`);
+  - se agregó una verificación de que M5 libera en M4 a los conductores reservados al cerrar la
+    solicitud.
+- La respuesta a M3 (`POST /api/v1/offers/{id}/driver-response`) no cambió: sigue siendo
+  `ACCEPTED` con `tripId`.
+- **Hallazgo para G04**, error funcional introducido en `d4ff529`. Al aceptar, M5 da de alta el
+  viaje en M6 con `requestId` = `solicitud_id` (`src/asignacion/notificaciones.js`). Pero la
+  solicitud se guarda con un `requestIdM6` aleatorio (`src/main.js:579` y `src/main.js:694`), y
+  `actualizarViajeM6` busca la solicitud por ese valor (`src/main.js:205`). No la encuentra, el
+  viaje no se guarda ("No se pudo guardar el viaje creado por M6") y la aceptación responde 503
+  a M3.
+- Verificación:
+  - contra `main` de G04 con los mocks nuevos, el despacho completo pasa (reserva, lote a M3 y
+    ofertas) y solo fallan las 2 verificaciones de la aceptación, por el 503;
+  - con un parche local que no se subió a ningún repo (`actualizarViajeM6` sin filtrar por
+    `requestIdM6`), el E2E pasa completo: 36 de 36 verificaciones.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Volver a tener el E2E de G04 en verde después del cambio de contrato de G04 |
+| Decisiones/acuerdos | Los mocks siguen el contrato M5 v1.5.3 de G04, incluida la ruta provisoria de la liberación. El error funcional lo corrige G04 (política de tests rotos: después de la línea base, una regresión es un issue para el grupo) |
+| Repositorio/issue/PR | G04, branch `devops/contrato-v153`, PR #11 (https://github.com/FRRe-DS/2026-04-TPI/pull/11); issue a G04 por el `requestIdM6` |
+| Evidencia | E2E local contra `main` (`d4ff529`): 27 de 29 verificaciones, con la aceptación en 503. Con el parche local: 36 de 36 |
+| Resultado | Mocks y E2E al día con el contrato v1.5.3. El E2E sigue en rojo hasta que G04 corrija el `requestIdM6` |
+| Dificultad o bloqueo | La aceptación de G04 responde 503 en `main`. Bloquea el E2E y el kit de carga de G04 |
+| Siguiente acción | Mergear el PR, abrir el issue a G04 y llevar los mocks a G13 para que sigan iguales en los dos repos |

@@ -27,11 +27,13 @@ const { procesarCancelacionSolicitud } = require("./asignacion/procesarCancelaci
 const { procesarCancelacionM6 } = require("./integraciones/m6Cancelaciones");
 const { iniciarConsumidorM6 } = require("./integraciones/m6Consumer");
 const { crearOutboxM8 } = require("./integraciones/m8Outbox");
+const { iniciarJobViajesPendientes } = require("./integraciones/jobViajesPendientes");
 const { crearRouterRespuesta } = require("./respuesta/rutas");
 const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutasConsulta");
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
 const { TipoEvento } = require("./comun/estados");
+const { registrarErrorIntegracion, tipoEventoContrato, esErrorNoReintentable } = require("./comun/historial");
 const { registrarSolicitudCreada, registrarSolicitudCerrada, registrarFuenteEnCurso, origenDeSolicitud } = require("./comun/metricas");
 
 const PUERTO = Number(process.env.PORT) || 3001;
@@ -94,20 +96,11 @@ function mapOfertaContrato(row) {
 }
 
 function mapEventoContrato(row) {
-  const tipos = {
-    SOLICITUD_CREADA: "SOLICITUD_CREADA",
-    BUSQUEDA: row.detalle?.startsWith("Búsqueda iniciada") ? "BUSQUEDA_INICIADA" : "BUSQUEDA_AGOTADA",
-    OFERTA: row.detalle?.startsWith("No se pudo") ? "ERROR_INTEGRACION" : "OFERTA_EMITIDA",
-    RECHAZO: "OFERTA_RECHAZADA",
-    VENCIMIENTO: "OFERTA_VENCIDA",
-    ACEPTACION: "OFERTA_ACEPTADA",
-    CANCELACION: row.ofertaId ? "OFERTA_CANCELADA" : "SOLICITUD_CANCELADA",
-  };
   return {
     id: row.eventoId,
     solicitud_id: row.solicitudId,
     ...(row.ofertaId ? { oferta_id: row.ofertaId } : {}),
-    tipo: tipos[row.tipo] || "ERROR_INTEGRACION",
+    tipo: tipoEventoContrato(row),
     fecha: row.ocurridoEn instanceof Date ? row.ocurridoEn.toISOString() : row.ocurridoEn,
     ...(row.detalle ? { detalle: row.detalle } : {}),
   };
@@ -301,10 +294,12 @@ function crearDependencias(prisma) {
     })
     : null;
   const rutas = {
-    m3EnviarOfertas: () => process.env.M3_RUTA_ENVIAR_OFERTAS || "/api/v1/integration/m5/offers",
+    // Rutas del contrato v1.5.3 (x-integraciones). Todas se pueden cambiar por variable de entorno.
+    m3EnviarOfertas: () => process.env.M3_RUTA_ENVIAR_OFERTAS || "/api/v1/solicitudes/ofertas/lotes",
     m6ConductorAsignado: () => process.env.M6_RUTA_CREAR_VIAJE || "/api/v1/trips",
-    m4ReservarConductor: ({ conductorId }) => `/api/v1/conductores/${encodeURIComponent(conductorId)}/reserva`,
-    m4LiberarConductor: ({ conductorId }) => `/api/v1/conductores/${encodeURIComponent(conductorId)}/reserva`,
+    m4ReservarConductor: () => process.env.M4_RUTA_RESERVAR || "/reserva",
+    // El contrato deja la ruta de liberación "a acordar con M4": este valor es provisorio.
+    m4LiberarConductor: () => process.env.M4_RUTA_LIBERAR || "/api/v1/liberacion",
   };
   const persistencia = crearPersistencia(prisma);
   const notificarResultadoReserva = async ({ solicitudId, resultado, fecha }) => {
@@ -326,25 +321,16 @@ function crearDependencias(prisma) {
     clienteM6: m6,
     rutas,
     logger,
+    // Contrato v1.5.3 (M3.vehiculo_activo): GET /conductores/{id_conductor}/estado -> id_vehiculo_activo.
     obtenerVehiculoConductor: async (conductorId) => {
-      const respuesta = await m3.post(
-        process.env.M3_RUTA_CONDUCTOR_DETALLE || "/api/v1/integration/drivers/dispatch-info",
-        { conductor_id: conductorId }
-      );
-      if (!respuesta) return null;
-      if (respuesta.habilitado !== true || respuesta.disponible !== true) {
-        throw Object.assign(new Error("M3 informa que el conductor ya no está habilitado o disponible."), { estado: 409 });
-      }
-      if ((respuesta?.conductor_id ?? conductorId) !== conductorId || !respuesta?.vehiculo?.vehiculo_id) return null;
-      return {
-        vehiculoId: String(respuesta.vehiculo.vehiculo_id),
-        tipoVehiculo: respuesta.vehiculo.tipo_vehiculo,
-      };
+      const plantilla = process.env.M3_RUTA_ESTADO_CONDUCTOR || "/api/v1/conductores/{id}/estado";
+      const respuesta = await m3.get(plantilla.replace("{id}", encodeURIComponent(conductorId)));
+      if (!respuesta || (respuesta.id_conductor ?? conductorId) !== conductorId) return null;
+      if (typeof respuesta.id_vehiculo_activo !== "string" || !respuesta.id_vehiculo_activo) return null;
+      return { vehiculoId: respuesta.id_vehiculo_activo };
     },
     solicitudes: persistencia.solicitudes,
-    encolarEventosM8: process.env.M8_URL
-      ? async (datos) => m8Outbox.encolarEventosViaje(datos)
-      : undefined,
+    registrarErrorIntegracion: (datos) => registrarErrorIntegracion(prisma, datos),
   });
   const buscador = crearBuscadorCandidatos({
     clienteM4: {
@@ -361,9 +347,19 @@ function crearDependencias(prisma) {
     candidatos: persistencia.candidatos,
     logger,
   });
+  // Hitos para M8 (contrato v1.5.3): arma el evento con los datos de la solicitud y lo deja en el outbox,
+  // que lo envía con reintentos. Sin M8_URL no hace nada.
+  const informarHitoM8 = m8Outbox
+    ? async ({ tipo, solicitudId, conductorId, motivo }) => {
+      const datosViaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId);
+      if (!datosViaje) return;
+      await m8Outbox.encolarHito({ tipo, solicitudId, datosViaje, conductorId, motivo });
+    }
+    : undefined;
   const deps = {
     ...persistencia,
     notificaciones,
+    informarHitoM8,
     notificarResultadoReserva,
     outboxM8: m8Outbox,
     buscador,
@@ -427,6 +423,13 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   if (!TOKEN_INTERNO || TOKEN_INTERNO.length < 32) {
     throw new Error("INTERNAL_API_TOKEN debe tener al menos 32 caracteres");
   }
+  // Avisa un hito a M8 sin frenar ni romper la respuesta al cliente: el fallo se registra y listo.
+  const informarHito = (datos) => {
+    if (typeof deps.informarHitoM8 !== "function") return;
+    Promise.resolve()
+      .then(() => deps.informarHitoM8(datos))
+      .catch((error) => logger.error({ err: error, solicitudId: datos.solicitudId, tipo: datos.tipo }, "no se pudo encolar el hito para M8"));
+  };
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -633,6 +636,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
       // Métrica (contrato DevOps §4.2): solo las solicitudes nuevas, no las repetidas por Idempotency-Key.
       if (!repetida) registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo });
+      if (!repetida) informarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.idSolicitud });
       if (!repetida) void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -699,6 +703,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
       // Métrica (contrato DevOps §4.2): solicitud nueva desde una reserva de M9.
       registrarSolicitudCreada({ origen: "reserva", tipoVehiculo });
+      informarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.idSolicitud });
       void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -767,6 +772,9 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         registrarSolicitudCerrada({ resultado: "cancelada", origen: origenDeSolicitud(solicitud), tipoVehiculo: solicitud.tipoVehiculo });
         const motivo = String(req.body?.motivo || "CANCELADA_POR_CLIENTE").slice(0, 500);
         await procesarCancelacionSolicitud({ solicitudId: req.params.id, motivo }, deps);
+        // M8: solo hay hito si el cliente cancela antes de la asignación (aquí siempre es así); el motivo
+        // va solo si el cliente lo informó.
+        informarHito({ tipo: "SOLICITUD_CANCELADA", solicitudId: req.params.id, ...(req.body?.motivo ? { motivo: req.body.motivo } : {}) });
       } else if (solicitud.estado.toLowerCase() !== "cancelada") {
         return res.status(409).json({ error: "La solicitud ya no puede cancelarse." });
       }
@@ -837,6 +845,20 @@ async function iniciarServidor() {
   const trabajos = [
     iniciarJobTandas({ deps, logger }),
     iniciarJobVencimientos({ deps, logger }),
+    // Contrato v1.5.3: si M3/M6 fallaron al dar de alta el viaje, la solicitud sigue `asignada` y el alta
+    // se reintenta en segundo plano.
+    iniciarJobViajesPendientes({
+      logger,
+      listar: () => prisma.solicitud.findMany({
+        where: { estado: "asignada", viajeId: null, conductorId: { not: null } },
+        select: { idSolicitud: true, conductorId: true },
+      }),
+      reintentar: ({ solicitudId, conductorId }) => deps.notificaciones.conductorAsignado({ solicitudId, conductorId }),
+      esTerminal: async (solicitudId) => {
+        const eventos = await prisma.evento.findMany({ where: { solicitudId }, select: { detalle: true } });
+        return eventos.some((e) => esErrorNoReintentable(e.detalle));
+      },
+    }).iniciar(),
   ];
   const trabajoM8 = deps.outboxM8?.iniciar();
   if (!process.env.M8_URL) logger.warn("M8_URL no está configurada; los eventos de viaje no se enviarán a M8");
@@ -848,6 +870,11 @@ async function iniciarServidor() {
         prisma,
         logger,
         alRedespachar: (solicitud) => app.locals.despacharSolicitud(solicitud, logger),
+        // La solicitud nueva cuenta como solicitud creada y se informa a M8 (VIAJE_SOLICITADO).
+        alCrearSolicitud: (solicitud) => {
+          registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo: solicitud.tipoVehiculo });
+          return deps.informarHitoM8?.({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.solicitudId });
+        },
       }),
     })
     : null;
