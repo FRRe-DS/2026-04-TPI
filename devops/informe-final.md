@@ -28,7 +28,7 @@ evidencias, está en la bitácora (`devops/bitacora.md`, igual en los dos reposi
 | Tablero | `devops/tablero-m5.json` (17 paneles, selector G04/G13) · PR #4 | Igual · PR #17 |
 | Envío a Grafana Cloud | `.github/workflows/telemetria-cloud.yml` · PR #4 | Igual · PR #17 |
 | Kit de carga k6 | `devops/k6/load/` · PR #7 | `devops/k6/load/` · PR #20 |
-| Escenarios A-D y reportes | `devops/k6/load/reportes/` y `devops/k6/load/local/` · PR #10 | Bloqueado (§4) |
+| Escenarios A-D y reportes | `devops/k6/load/reportes/` y `devops/k6/load/local/` · PR #10 | Sin correr: G13 destrabó las ofertas el 30/11 (§4) |
 | Límite de pedidos configurable | `RATE_LIMIT_MAX` · PR #9 | No tiene límite de pedidos |
 
 **Entorno.** Por indicación de la cátedra, las pruebas se hicieron en local: la validación en la
@@ -135,13 +135,7 @@ demora de M5.
   el proceso sigue saturado. Subir solo el pool no alcanza.
 - **El generador no limita:** k6 usó como máximo el 7,9 % de la CPU.
 
-**Mejoras recomendadas a G04:**
-1. Correr varias instancias detrás de un balanceador, y subir el pool en proporción. El job de
-   vencimientos ya está preparado para varias instancias.
-2. Responder 503 con `Retry-After` en vez de 500 cuando no hay conexión, y revisar el `maxWait`
-   de las transacciones.
-3. Sacar los avisos posteriores a la asignación (M6, M4) del camino de la respuesta al conductor.
-   La aceptación es la ruta más lenta: p95 de 4,7 s con 50 VU.
+Las mejoras que surgen de estos resultados están en el §6.
 
 **Limitaciones:**
 - Todo corre en una sola máquina, que con 1000 VU llega al 93 % de CPU.
@@ -149,21 +143,23 @@ demora de M5.
 - La primera corrida de 50 VU se invalidó porque Windows suspendió la notebook a batería. Se
   conserva como evidencia y se repitió con el cargador conectado.
 
-## 4. G13: estado e impedimento
+## 4. G13: estado
 
-G13 tiene CI completo y OpenTelemetry, y su tablero funciona. Registra las métricas de negocio
-de creación, sin disponibilidad y vencimiento; le faltan las de la aceptación y el rechazo. El kit de carga
-está adaptado a su API y verificado con una suite sintética.
+G13 tiene CI completo y OpenTelemetry, y su tablero funciona. Desde el 30/11 registra las tres
+métricas de negocio completas, incluidas la aceptación, el rechazo y el tiempo hasta la
+asignación. El kit de carga está adaptado a su API y verificado con una suite sintética.
 
-Los escenarios de carga no se pudieron correr: en `main` de G13 ninguna parte de la app llama a
-`emitir_lote_ofertas` después de la búsqueda en M4, así que nunca se crean ofertas. Las
-corridas de prueba con 1 VU terminaron con la solicitud en `buscando` y cero ofertas. Tampoco hay
-`GET /api/v1/solicitudes/{id}` para verificar la asignación.
+Hasta el 29/11 los escenarios de carga no se podían correr:
+- ninguna parte de la app llamaba a `emitir_lote_ofertas` después de la búsqueda en M4, así que
+  nunca se creaban ofertas (las corridas de prueba con 1 VU terminaron con la solicitud en
+  `buscando` y cero ofertas);
+- no existía `GET /api/v1/solicitudes/{id}` para verificar la asignación.
 
 El impedimento se registró el 29/11 con evidencia (bitácora, "Pruebas básicas de carga contra M5
-local") y se le pidió a G13 por el grupo de WhatsApp. El último cambio de G13 (Redis, `380e867`)
-no lo resuelve. Con el kit actual, la medición de G13 se puede correr en cuanto el despacho
-genere ofertas.
+local") y se le pidió a G13 por el grupo de WhatsApp. El 30/11 a la mañana G13 lo resolvió: mergeó
+la reserva de conductores y el envío de ofertas a M3 (PR #26) y la consulta de la solicitud
+(PR #27), con el CI de `main` en verde. Llegó el mismo día de la entrega, así que no hubo tiempo de
+correr los escenarios A-D sobre G13: el kit queda listo para medirlo.
 
 ## 5. Aportes a Desarrollo
 
@@ -180,7 +176,58 @@ corrigieron por PR cuando el grupo dio su acuerdo.
   Con un parche local, el E2E pasa completo (36 de 36). Se le pasa a G04 para que lo corrija.
 - **G04, secretos reales en `.env.example`.** Los detecta el job `secrets` (gitleaks); hay que
   rotarlos.
-- **G13, sin emisión de ofertas y sin consulta de la solicitud** (§4). Además, a sus métricas les
-  falta registrar la aceptación y el rechazo.
+- **G13, sin emisión de ofertas y sin consulta de la solicitud** (29/11). G13 lo resolvió el 30/11
+  (PR #26 y #27) y completó sus métricas de negocio (§4).
 - **Los dos:** la cancelación leía el estado y escribía sin condición (race condition). G04 lo
   corrigió con una actualización condicional.
+
+## 6. Recomendaciones para G04
+
+Están ordenadas por prioridad. Las dos primeras afectan el funcionamiento actual; las demás hacen
+falta para que M5 soporte más carga. Todas salen de lo que mostraron el CI y las pruebas de carga.
+
+**Para corregir ya**
+
+1. **La aceptación responde 503.** Desde el cambio al contrato v1.5.3 (`d4ff529`), M5 crea el
+   viaje en M6 con el id de la solicitud, pero después lo busca por otro valor (`requestIdM6`,
+   `src/main.js:205`) y no lo encuentra. El conductor acepta, pero M3 recibe un error y el viaje
+   no queda guardado. *Qué hacer:* buscar la solicitud por su id, o guardar como `requestIdM6` el
+   mismo id que se manda a M6. Es un cambio de una línea: con él, el E2E pasa completo (36 de 36).
+2. **Secretos reales en los `.env.example`.** Las claves de Keycloak de `.env.example` y
+   `front/.env.example` están en el repositorio y en su historial. *Qué hacer:* cambiarlas en
+   Keycloak (las actuales hay que darlas por expuestas), dejar valores de ejemplo en los
+   `.env.example` y cargar las reales solo en el `.env` de cada máquina o en los secretos del
+   entorno. Con eso, el job `secrets` del CI pasa a verde.
+
+**Para soportar más carga**
+
+3. **Más de una instancia de la app.** M5 corre en un solo proceso de Node, que con 50 usuarios
+   simultáneos ya está ocupado el 96 % del tiempo. Por eso, al pasar de 50 a 100 usuarios, las
+   asignaciones casi no crecen y las demoras se triplican. *Qué hacer:* levantar de 2 a 4 copias
+   de la app detrás de un balanceador (por ejemplo, réplicas en Docker Compose). El job de
+   vencimientos ya está preparado para correr en varias instancias.
+4. **Conexiones a la base en proporción.** Cada instancia usa 5 conexiones a MySQL
+   (`DB_CONNECTION_LIMIT`). Bajo carga, los pedidos esperan una conexión libre más de los 2 s que
+   permite Prisma y fallan. Subir solo las conexiones no alcanza: con 20 entraron más solicitudes,
+   pero las asignaciones no mejoraron porque el proceso seguía saturado. *Qué hacer:* subirlas
+   junto con las instancias (por ejemplo, 10 por instancia) sin pasar el máximo de MySQL, y
+   revisar cuánto espera una transacción por su conexión (`maxWait`).
+5. **Responder 503 en vez de 500 cuando la app está saturada.** Hoy, cuando no hay una conexión
+   libre, la app responde 500, como si fuera un error de programación. Con 503 y `Retry-After`,
+   M3 y el frontend saben que pueden reintentar, y en el tablero se distingue la saturación de un
+   error real.
+6. **Responder al conductor sin esperar los avisos que no hacen falta.** La aceptación es la ruta
+   más lenta: con 50 usuarios, la mitad tarda 2 s o más y el 5 % más de 4,7 s. Después de
+   asignar, M5 espera uno tras otro los avisos a M8, M3, M6, M4 y M9, cada uno con hasta 3 s de
+   espera. Para responderle a M3 solo hacen falta el vehículo (M3) y el viaje (M6). *Qué hacer:*
+   mandar la liberación en M4 y los avisos a M8 y M9 después de responder, o en paralelo.
+
+**Para trabajar mejor con el CI**
+
+7. **Abrir un PR y esperar el CI antes de mergear a `main`.** El E2E marcó el error del punto 1
+   apenas llegó a `main`; en un PR se habría visto antes del merge. También conviene avisarnos de
+   los cambios de contrato, para actualizar los mocks a tiempo: los dos cambios de rutas rompieron
+   el E2E.
+8. **Un test inestable.** `tests/comun/clienteHttp.test.js:71` mide un tiempo de espera y a veces
+   falla cuando la suite corre en paralelo. Conviene darle más margen, para que un rojo en el CI
+   siempre signifique un error real.
