@@ -536,7 +536,7 @@ Stack tecnológico:
     es el resultado esperado y un 410 cuenta como falla.
   - **G13:** la aceptación y la lectura de ofertas no permiten verificar el estado de la solicitud,
     porque no hay una ruta para consultarla. Por eso el kit bloquea los perfiles de más de 5 VU en
-    G13.
+    G13 (G13 agregó esa ruta el 30/11 y el bloqueo se levantó: ver "Escenarios de carga A-D en G13").
 - Por indicación de la cátedra, las pruebas de carga se hacen en local: la validación en la nube
   (requisito 5 de la consigna) no se exige.
 
@@ -548,7 +548,7 @@ Stack tecnológico:
 | Decisiones/acuerdos | Mismo ejecutor para las dos implementaciones, con un adaptador por grupo. Solo cuenta como éxito una asignación verificada. Pruebas en local por indicación de la cátedra |
 | Repositorio/issue/PR | G04: PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7); G13: PR #20 (https://github.com/FRRe-DS/2026-13-TPI/pull/20). Branch `devops/load` |
 | Evidencia | Suite sintética `devops/k6/load/test_contract.py` en verde en los dos repositorios |
-| Resultado | Kit de carga listo para G04; bloqueado en G13 por el flujo de ofertas (ver la entrada siguiente) |
+| Resultado | Kit de carga listo para G04; en G13, bloqueado por el flujo de ofertas hasta el 30/11 (ver la entrada siguiente y "Escenarios de carga A-D en G13") |
 | Dificultad o bloqueo | Los perfiles de alta carga todavía no se ejecutaron. G04 limita a 120 pedidos por minuto por IP para toda la app (`src/main.js:425`): como k6 corre desde una sola IP, desde 50 VU la mayoría de los pedidos va a recibir 429. Hay que acordar con G04 cómo medir sin ese límite |
 | Siguiente acción | Pruebas básicas contra M5 local |
 
@@ -572,7 +572,7 @@ Stack tecnológico:
 | Decisiones/acuerdos | No se sube la carga hasta que la prueba básica pase completa. En G13 no se publican mediciones que solo comprueben la creación |
 | Repositorio/issue/PR | G04: PR #7. G13: PR #20 |
 | Evidencia | Corridas de la tabla (resultados fuera del repositorio) |
-| Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas |
+| Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas (lo hizo el 30/11) |
 | Dificultad o bloqueo | G13: sin generación de ofertas y sin ruta para consultar la solicitud |
 | Siguiente acción | Pedirle a G13 que conecte la emisión de ofertas y exponga la consulta de la solicitud; correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 |
 
@@ -684,7 +684,7 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Evidencia | `devops/k6/load/reportes/` de G04: una carpeta por corrida (`summary.json`, `docker-stats.csv`, `host.csv`, `db-y-logs.txt`, `entorno.txt` y errores de la app) y el análisis en `reportes/README.md`. Procedimiento para repetirlas en `devops/k6/load/local/`. Traza `a90d0b677fd745fb803bcdfe9ee7a395` en Tempo y métricas del event loop en Prometheus (otel-lgtm local) |
 | Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
 | Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
-| Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas |
+| Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas (se corrió el 30/11) |
 
 ### 29/11/2026 - Cierre de los hitos 2 y 3 e informe final
 
@@ -696,18 +696,18 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
   - la tabla comparativa de 50, 100, 500 y 1000 VU de G04, con las métricas del módulo en cada
     escenario;
   - el análisis, las mejoras recomendadas y las limitaciones;
-  - el impedimento de G13 y los aportes a Desarrollo.
+  - los resultados de G13 y los aportes a Desarrollo.
 - **Hito 2, estado final:**
   - CI en `main` de los dos repositorios: build, unitarios con JUnit, E2E con k6, CodeQL con
     Quality Gate, gitleaks y Docker;
   - OpenTelemetry con métricas, trazas y logs verificados en cada ejecución;
   - tablero de 17 paneles en Grafana Cloud con selector G04/G13;
-  - las tres métricas de negocio, completas en G04 y parciales en G13.
+  - las tres métricas de negocio, completas en los dos (G13 completó las suyas el 30/11).
 - **Hito 3, estado final:**
   - G04: los cuatro escenarios corridos, con reportes reproducibles en el repositorio, y el
     cuello de botella identificado con trazas y métricas (proceso único y pool de 5 conexiones);
-  - G13: el kit está listo, pero los escenarios no se pudieron correr porque la app no emite
-    ofertas (impedimento registrado el 29/11);
+  - G13: los cuatro escenarios corridos el 30/11, cuando G13 conectó la emisión de ofertas, con el
+    cuello de botella identificado y un arreglo comprobado (entrada siguiente);
   - la validación en la nube no se exige, por indicación de la cátedra.
 - **Cómo queda el CI de G04:** el E2E está en rojo por el error del `requestIdM6` (entrada
   anterior), y el job `secrets` por los secretos sin rotar de `.env.example`. Las dos cosas son de
@@ -718,9 +718,61 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Cerrar los hitos 2 y 3 y dejar el informe final |
-| Decisiones/acuerdos | Una sola entrega con los dos hitos. Lo que depende de los grupos (G13 sin ofertas, el `requestIdM6` de G04, los secretos de G04) se documenta como impedimento, con evidencia |
+| Decisiones/acuerdos | Una sola entrega con los dos hitos. Lo que depende de los grupos (el `requestIdM6` de G04, los secretos de G04) se documenta como impedimento, con evidencia |
 | Repositorio/issue/PR | `devops/informe-final.md` y esta bitácora en los dos repositorios (PR de cierre en G04 y en G13) |
 | Evidencia | Informe final; reportes de carga en `devops/k6/load/reportes/` de G04; ejecuciones del CI y tablero en Grafana Cloud, que se muestran en vivo |
 | Resultado | Entregables técnicos en `main` de los dos repositorios e informe final redactado |
-| Dificultad o bloqueo | G13 sin emisión de ofertas; aceptación de G04 con 503 desde el contrato v1.5.3 |
+| Dificultad o bloqueo | Aceptación de G04 con 503 desde el contrato v1.5.3 |
 | Siguiente acción | Correr el workflow de telemetría antes de presentar; presentación y coloquio el 30/11 |
+
+### 30/11/2026 - Escenarios de carga A-D en G13
+
+- El 30/11 a la mañana G13 mergeó la reserva de conductores y el envío de ofertas a M3 (PR #26) y
+  la consulta `GET /api/v1/solicitudes/{id}` (PR #27), con el CI de `main` en verde. Eso resolvió
+  el impedimento registrado el 29/11.
+- Se adaptó el kit de carga: el adaptador de G13 verifica la asignación con la consulta nueva
+  (estado `asignada` y conductor ganador), igual que en G04, y se habilitaron los perfiles de más
+  de 5 VU. Se sumaron los scripts de corrida locales, adaptados a G13 (Redis y la verificación
+  previa de 1 VU que exige el kit). La suite sintética del kit pasa completa.
+- Se corrieron los cuatro escenarios con las mismas condiciones que en G04, sobre `main`
+  (`7511d6d`). La verificación previa de 1 VU pasó antes de cada escenario.
+
+| Escenario | Asignaciones verificadas | % errores HTTP | HTTP p95 (ms) | Hasta la oferta p95 (ms) | Dobles asignaciones |
+|---|---|---|---|---|---|
+| A · 50 VU | 113 de 1.808 (6,2 %) | 70,4 % | 10.000 | 2.787 | 0 |
+| B · 100 VU | 29 de 3.618 (0,8 %) | 93,5 % | 10.000 | 7.943 | 0 |
+| C · 500 VU | 0 de 18.228 (0 %) | 99,8 % | 10.000 | 8.001 | 0 |
+| D · 1000 VU | 0 de 36.482 (0 %) | 99,96 % | 10.000 | 8.001 | 0 |
+| A con el arreglo (experimento) | 1.303 de 1.332 (97,8 %) | 0,4 % | 3.677 | 2.825 | 0 |
+
+- **G13 colapsa desde 50 VU, pero no por falta de capacidad.** Con 100 VU la app usaba el 1 % de
+  CPU, y MySQL y los mocks estaban casi sin uso. Sin embargo, las 15 conexiones del pool estaban
+  tomadas, con la transacción abierta y sin consultas, y la app registró cientos de errores
+  `QueuePool limit of size 5 overflow 10 reached` (de 499 a 598 por corrida).
+- **Diagnóstico:**
+  - una traza muestra un `POST /api/v1/solicitudes` que esperó 290 s en cola y después 30 s una
+    conexión antes de fallar;
+  - un volcado de los hilos de la app con py-spy muestra los 40 hilos esperando una conexión y
+    ninguno usando la base.
+- **Causa**, en `app/main.py:242`: la sesión de `crear_solicitud` se cierra recién después de la
+  búsqueda en segundo plano, y esa búsqueda abre otra sesión y necesita una segunda conexión. Con
+  15 creaciones simultáneas, todas las conexiones esperan a su propia búsqueda, y nada avanza
+  hasta que vencen los 30 s de espera del pool.
+- **Experimento:** en una copia descartable (no subida a ningún repositorio) se cambió solo esa
+  línea por `Depends(obtener_db, scope="function")`, que cierra la sesión antes de responder. Con
+  50 VU, las asignaciones verificadas pasan de 6,2 % a 97,8 % y los errores del pool desaparecen.
+  Con el arreglo, el límite pasa a ser la CPU del único proceso de uvicorn.
+- Asignación única (RNF-08): 0 dobles asignaciones en todas las corridas. RNF-16 (oferta en menos
+  de 2 s, p95) no se cumple ni con 50 VU.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G13) |
+| Objetivo | Correr los escenarios A-D en G13 apenas se resolvió el impedimento |
+| Decisiones/acuerdos | Mismas condiciones que en G04, para poder comparar. El error de manejo de sesiones es de lógica del grupo: se le informa a G13 con el arreglo comprobado, y el cambio lo hace G13 |
+| Repositorio/issue/PR | G13, branch `devops/carga-g13` |
+| Evidencia | `devops/k6/load/reportes/` de G13: una carpeta por corrida, con el volcado de py-spy en `g13-C-500vu/`, y el análisis en `reportes/README.md` |
+| Resultado | Límite observado: G13 colapsa desde 50 VU por retención de conexiones; con el arreglo de una línea, 97,8 % de asignaciones con 50 VU |
+| Dificultad o bloqueo | Los cambios de G13 llegaron el día de la entrega: no hubo tiempo de repetir B, C y D con el arreglo |
+| Siguiente acción | Pasarle a G13 el arreglo y las recomendaciones; repetir los escenarios cuando lo integre |

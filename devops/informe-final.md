@@ -28,7 +28,7 @@ evidencias, está en la bitácora (`devops/bitacora.md`, igual en los dos reposi
 | Tablero | `devops/tablero-m5.json` (17 paneles, selector G04/G13) · PR #4 | Igual · PR #17 |
 | Envío a Grafana Cloud | `.github/workflows/telemetria-cloud.yml` · PR #4 | Igual · PR #17 |
 | Kit de carga k6 | `devops/k6/load/` · PR #7 | `devops/k6/load/` · PR #20 |
-| Escenarios A-D y reportes | `devops/k6/load/reportes/` y `devops/k6/load/local/` · PR #10 | Sin correr: G13 destrabó las ofertas el 30/11 (§4) |
+| Escenarios A-D y reportes | `devops/k6/load/reportes/` y `devops/k6/load/local/` · PR #10 | `devops/k6/load/reportes/` y `devops/k6/load/local/` · branch `devops/carga-g13` (§4) |
 | Límite de pedidos configurable | `RATE_LIMIT_MAX` · PR #9 | No tiene límite de pedidos |
 
 **Entorno.** Por indicación de la cátedra, las pruebas se hicieron en local: la validación en la
@@ -143,23 +143,72 @@ Las mejoras que surgen de estos resultados están en el §6.
 - La primera corrida de 50 VU se invalidó porque Windows suspendió la notebook a batería. Se
   conserva como evidencia y se repitió con el cargador conectado.
 
-## 4. G13: estado
+## 4. Rendimiento de G13 con k6
 
 G13 tiene CI completo y OpenTelemetry, y su tablero funciona. Desde el 30/11 registra las tres
-métricas de negocio completas, incluidas la aceptación, el rechazo y el tiempo hasta la
-asignación. El kit de carga está adaptado a su API y verificado con una suite sintética.
+métricas de negocio completas.
 
-Hasta el 29/11 los escenarios de carga no se podían correr:
-- ninguna parte de la app llamaba a `emitir_lote_ofertas` después de la búsqueda en M4, así que
-  nunca se creaban ofertas (las corridas de prueba con 1 VU terminaron con la solicitud en
-  `buscando` y cero ofertas);
-- no existía `GET /api/v1/solicitudes/{id}` para verificar la asignación.
+Hasta el 29/11 los escenarios no se podían correr: la app no creaba ofertas (nadie llamaba a
+`emitir_lote_ofertas`) y no existía `GET /api/v1/solicitudes/{id}` para verificar la asignación.
+El 30/11 a la mañana G13 lo resolvió (PR #26 y #27). Ese mismo día se corrieron los cuatro
+escenarios, con el mismo escenario, perfil y condiciones que en G04 (§3), sobre `main`
+(`7511d6d`). Reportes y procedimiento: `devops/k6/load/reportes/` de G13.
 
-El impedimento se registró el 29/11 con evidencia (bitácora, "Pruebas básicas de carga contra M5
-local") y se le pidió a G13 por el grupo de WhatsApp. El 30/11 a la mañana G13 lo resolvió: mergeó
-la reserva de conductores y el envío de ofertas a M3 (PR #26) y la consulta de la solicitud
-(PR #27), con el CI de `main` en verde. Llegó el mismo día de la entrega, así que no hubo tiempo de
-correr los escenarios A-D sobre G13: el kit queda listo para medirlo.
+| Escenario | Asignaciones verificadas | Pedidos por segundo | % errores HTTP | HTTP p50 / p95 (ms) | Hasta la oferta p95 (ms) | CPU app prom | CPU MySQL máx | CPU de k6 máx |
+|---|---|---|---|---|---|---|---|---|
+| A · 50 VU | 113 de 1.808 (6,2 %) | 5,8 | 70,4 % | 9.999 / 10.000 | 2.787 | 51 % | 38 % | 0,8 % |
+| B · 100 VU | 29 de 3.618 (0,8 %) | 9,1 | 93,5 % | 9.999 / 10.000 | 7.943 | 22 % | 43 % | 1,0 % |
+| C · 500 VU | 0 de 18.228 (0 %) | 42,6 | 99,8 % | 9.999 / 10.000 | 8.001 | 26 % | 30 % | 4,0 % |
+| D · 1000 VU | 0 de 36.482 (0 %) | 84,9 | 99,96 % | 9.999 / 10.000 | 8.001 | 46 % | 28 % | 7,9 % |
+| A con el arreglo (experimento) | 1.303 de 1.332 (97,8 %) | 17,5 | 0,4 % | 1.557 / 3.677 | 2.825 | 504 % | 43 % | 0,8 % |
+
+**Las métricas del módulo en cada escenario** (base al final de cada corrida):
+
+| Escenario | Tiempo hasta la asignación p50 / p95 | Tasa de asignación (sobre las cerradas) | Tasa de aceptación de ofertas | Solicitudes sin terminar al final |
+|---|---|---|---|---|
+| A · 50 VU | 6,0 / 9,6 s | 100 % (115 de 115) | 75 % (115 aceptadas, 38 vencidas) | 64 de 179 |
+| B · 100 VU | sin datos | 100 % (33 de 33) | 54 % (33 aceptadas, 28 vencidas) | 60 de 93 |
+| C · 500 VU | sin asignaciones | ninguna cerrada | 0 % (10 vencidas) | 41 de 41 |
+| D · 1000 VU | sin asignaciones | ninguna cerrada | sin ofertas terminadas | 40 de 40 |
+| A con el arreglo | 8,9 / 14,3 s | 100 % (1.303 de 1.303) | 96 % (1.303 aceptadas, 58 vencidas) | 29 de 1.332 |
+
+Ninguna solicitud terminó sin disponibilidad ni cancelada: en G13 la degradación no se ve en la
+tasa de asignación sino en las solicitudes que quedan sin terminar y en las ofertas que vencen.
+El tiempo hasta la asignación incluye los 2 a 5 s que tarda el conductor simulado.
+
+**Análisis:**
+- **G13 colapsa desde 50 VU, pero no por falta de capacidad.** Con 100 VU la app usaba el 1 % de
+  CPU, y MySQL y los mocks estaban casi sin uso. En 7 minutos de A, la base registró solo 179
+  solicitudes, aunque k6 intentó 1.808 flujos.
+- **Las conexiones a la base quedan retenidas.** Las 15 conexiones del pool estaban tomadas, con
+  la transacción abierta y sin consultas, y la app registró cientos de errores
+  `QueuePool limit of size 5 overflow 10 reached`. Una traza muestra un `POST /solicitudes` que
+  esperó 290 s en cola y después 30 s una conexión. Un volcado de los hilos de la app (py-spy)
+  muestra los 40 hilos esperando una conexión y ninguno usando la base.
+- **Causa** (`app/main.py:242`): la sesión de `crear_solicitud` se cierra recién después de la
+  búsqueda en segundo plano, y esa búsqueda necesita una segunda conexión. Con 15 creaciones
+  simultáneas, todas las conexiones esperan a su propia búsqueda, y nada avanza hasta que vencen
+  los 30 s de espera del pool.
+- **Experimento:** en una copia descartable se cambió solo esa línea por
+  `Depends(obtener_db, scope="function")`, que cierra la sesión antes de responder. Con 50 VU las
+  asignaciones pasan de 6 % a 98 % y desaparecen los errores del pool. El límite pasa a ser la CPU
+  del único proceso de uvicorn.
+- **RNF-08:** 0 dobles asignaciones en todas las corridas. **RNF-16** no se cumple ni con 50 VU
+  (p95 de 2,8 s hasta la oferta).
+
+**Comparación con G04** (mismas condiciones): G04 sostiene 100 VU con el 100 % de las
+asignaciones y colapsa con 500 por saturación real (un proceso de Node y 5 conexiones). G13 colapsa
+ya con 50 VU por un error de manejo de sesiones que se corrige con una línea. Con el arreglo, G13
+completa 1.303 flujos en el escenario A, contra 2.265 de G04.
+
+**Recomendaciones para G13:**
+1. Cerrar la sesión antes de responder en `crear_solicitud` (`Depends(obtener_db,
+   scope="function")`, `app/main.py:242`). Es lo que destraba todo lo demás.
+2. Correr varios procesos de uvicorn (`--workers`) o varias instancias, con el pool en
+   proporción: con el arreglo, la CPU de un solo proceso es el siguiente límite.
+3. Bajar el `pool_timeout` (hoy 30 s) y responder 503 cuando no hay conexión libre.
+4. No consultar el JWKS de M1 en cada pedido: `validar_token` crea un `PyJWKClient` nuevo cada
+   vez, aunque ya existe `_get_jwks_client` con caché.
 
 ## 5. Aportes a Desarrollo
 
@@ -177,7 +226,10 @@ corrigieron por PR cuando el grupo dio su acuerdo.
 - **G04, secretos reales en `.env.example`.** Los detecta el job `secrets` (gitleaks); hay que
   rotarlos.
 - **G13, sin emisión de ofertas y sin consulta de la solicitud** (29/11). G13 lo resolvió el 30/11
-  (PR #26 y #27) y completó sus métricas de negocio (§4).
+  (PR #26 y #27) y completó sus métricas de negocio.
+- **G13, conexiones retenidas bajo carga** (30/11). Las pruebas de carga mostraron que la app se
+  traba desde 50 VU por el manejo de sesiones en `crear_solicitud` (§4). El arreglo de una línea
+  se comprobó en una copia descartable y se le pasa a G13.
 - **Los dos:** la cancelación leía el estado y escribía sin condición (race condition). G04 lo
   corrigió con una actualización condicional.
 
