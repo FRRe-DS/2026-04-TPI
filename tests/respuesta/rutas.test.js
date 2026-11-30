@@ -1,7 +1,7 @@
 const { describe, test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const jwt = require("jsonwebtoken");
-const { leerConfig, crearLogger, crearVerificadorLocal, crearApp } = require("../../src/comun");
+const { leerConfig, crearLogger, crearVerificadorLocal, crearApp, requerirScope } = require("../../src/comun");
 const { crearRouterRespuesta } = require("../../src/respuesta");
 const { escenarioConOfertas } = require("../soporte/fakes");
 
@@ -106,5 +106,93 @@ describe("POST /ofertas/:id/respuesta: rechazo y aceptación de punta a punta", 
     const error = (await r.json()).error;
     assert.equal(error.codigo, "solicitud_no_disponible");
     assert.equal(error.motivo, "ya_aceptada");
+  });
+});
+
+describe("POST /offers/:offerId/driver-response: compatibilidad con M3", () => {
+  const OFERTA_M3 = "44444444-4444-4444-8444-444444444444";
+  const CONDUCTOR_M3 = "aaaa1111-1111-4111-8111-111111111111";
+  const CLAVE = "77777777-7777-4777-8777-777777777777";
+  const OFERTA_M3_OK = "55555555-5555-4555-8555-555555555555";
+  const CONDUCTOR_M3_OK = "bbbb1111-1111-4111-8111-111111111111";
+  const CLAVE_OK = "88888888-8888-4888-8888-888888888888";
+  let servidorM3, baseM3, mundoM3;
+
+  before(async () => {
+    const config = leerConfig({
+      JWT_SECRETO: SECRETO,
+      JWT_CLAIM_CONDUCTOR: "conductor_id",
+      RATE_LIMIT_MAX: "1000",
+    });
+    mundoM3 = escenarioConOfertas(0, { candidatosRestantes: 0 });
+    mundoM3.estado.ofertas.set(OFERTA_M3, {
+      ofertaId: OFERTA_M3,
+      solicitudId: "sol-1",
+      conductorId: CONDUCTOR_M3,
+      estado: "pendiente",
+      venceEn: new Date("2026-10-20T12:05:00Z"),
+    });
+    mundoM3.estado.solicitudes.set("sol-2", {
+      solicitudId: "sol-2", estado: "buscando", conductorAsignadoId: null,
+    });
+    mundoM3.estado.ofertas.set(OFERTA_M3_OK, {
+      ofertaId: OFERTA_M3_OK,
+      solicitudId: "sol-2",
+      conductorId: CONDUCTOR_M3_OK,
+      estado: "pendiente",
+      venceEn: new Date("2026-10-20T12:05:00Z"),
+    });
+    // M6 caído: la asignación ya quedó firme, así que la respuesta no debe ser 503.
+    mundoM3.espias.fallar.conductorAsignado = true;
+    const app = crearApp({
+      config,
+      logger: crearLogger({ nivel: "silent" }),
+      verificador: crearVerificadorLocal(config),
+      registrarRutas: (app, { requerirRol, validar }) =>
+        app.use(crearRouterRespuesta({ deps: mundoM3.deps, requerirRol, requerirScope, validar })),
+    });
+    await new Promise((r) => { servidorM3 = app.listen(0, "127.0.0.1", r); });
+    baseM3 = `http://127.0.0.1:${servidorM3.address().port}`;
+  });
+
+  after(() => new Promise((r) => servidorM3.close(r)));
+
+  const llamar = (headers = {}, { ofertaId = OFERTA_M3, conductorId = CONDUCTOR_M3, clave = CLAVE } = {}) =>
+    fetch(`${baseM3}/offers/${ofertaId}/driver-response`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${jwt.sign(
+          { sub: "m3", roles: ["SERVICIO"], scope: "m5:offers:respond" },
+          SECRETO,
+          { algorithm: "HS256", expiresIn: "5m" }
+        )}`,
+        "Idempotency-Key": clave,
+        ...headers,
+      },
+      body: JSON.stringify({ driverId: conductorId, decision: "ACCEPTED" }),
+    });
+
+  test("un JWT de servicio con scope y sin conductor_id responde 200, aunque falle M6", async () => {
+    const r = await llamar();
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { repetida: false, status: "ACCEPTED", tripId: null });
+  });
+
+  test("con M6 disponible la forma legacy incluye el tripId que verifican el E2E y la carga", async () => {
+    mundoM3.espias.fallar.conductorAsignado = false;
+    try {
+      const r = await llamar({}, { ofertaId: OFERTA_M3_OK, conductorId: CONDUCTOR_M3_OK, clave: CLAVE_OK });
+      assert.equal(r.status, 200);
+      assert.deepEqual(await r.json(), { repetida: false, status: "ACCEPTED", tripId: "trip-fake-1" });
+    } finally {
+      mundoM3.espias.fallar.conductorAsignado = true;
+    }
+  });
+
+  test("un Idempotency-Key inválido se rechaza antes de procesar la oferta", async () => {
+    const r = await llamar({ "Idempotency-Key": "no-es-uuid" });
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error.codigo, "VALIDACION");
   });
 });

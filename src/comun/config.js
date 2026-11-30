@@ -53,6 +53,7 @@ function leerConfig(env = process.env) {
       claimIdentidad: env.JWT_CLAIM_IDENTIDAD || "sub",
       claimRoles: env.JWT_CLAIM_ROLES || "roles",
       claimConductor: env.JWT_CLAIM_CONDUCTOR || null,
+      claimScopes: env.JWT_CLAIM_SCOPES || "scope",
     },
   };
 

@@ -29,6 +29,7 @@ const {
   registrarAvisoFallido,
   datosDeSolicitud,
 } = require("../comun/metricas");
+const { detalleConductorAsignado } = require("../comun/historial");
 
 const TIMEOUT_AVISOS_MS = 3000;
 
@@ -137,6 +138,19 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
         await busquedas.cerrar({ solicitudId, estado: EstadoBusqueda.FINALIZADA }, tx);
         await eventos.registrar(
           { solicitudId, tipo: TipoEvento.ACEPTACION, conductorId, ofertaId, ocurridoEn: ahora },
+          tx
+        );
+        // EventoAuditoria del contrato: la asignación es un hito además de la oferta aceptada.
+        // El enum de la base no lo contempla, así que se guarda con prefijo en `detalle`.
+        await eventos.registrar(
+          {
+            solicitudId,
+            tipo: TipoEvento.OFERTA,
+            conductorId,
+            ofertaId,
+            ocurridoEn: ahora,
+            detalle: detalleConductorAsignado(conductorId),
+          },
           tx
         );
         for (const h of hermanas) {

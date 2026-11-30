@@ -2,6 +2,7 @@ const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   registrarErrorIntegracion, tipoEventoContrato, esErrorNoReintentable, esErrorIntegracion,
+  detalleConductorAsignado, detalleViajeCreado,
 } = require("../../src/comun/historial");
 
 describe("historial: ERROR_INTEGRACION y VIAJE_CANCELADO sin tocar el enum de la base", () => {
@@ -30,5 +31,7 @@ describe("historial: ERROR_INTEGRACION y VIAJE_CANCELADO sin tocar el enum de la
     assert.equal(t("CANCELACION", "Cancelada por el cliente"), "SOLICITUD_CANCELADA");
     assert.equal(t("CANCELACION", "x", { ofertaId: "o1" }), "OFERTA_CANCELADA");
     assert.equal(t("CANCELACION", "Viaje cancelado (VEHICLE_PROBLEM) por el conductor"), "VIAJE_CANCELADO");
+    assert.equal(t("OFERTA", detalleConductorAsignado("cond-1")), "CONDUCTOR_ASIGNADO");
+    assert.equal(t("OFERTA", detalleViajeCreado("trip-1")), "VIAJE_CREADO");
   });
 });

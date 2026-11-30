@@ -143,7 +143,7 @@ una oferta y libera las reservas cuando corresponde.
 Los cuerpos hacia M4 van en `snake_case` y los ids son `string` (uuid). La traducción desde `camelCase` se hace
 solo en `src/asignacion/notificaciones.js` y `src/busqueda/busquedaService.js`.
 
-### 7.1 Búsqueda de candidatos (`src/busqueda/busquedaService.js`, `GET {M4_URL}/api/v1/conductores/cercanos`)
+### 7.1 Búsqueda de candidatos (`src/busqueda/busquedaService.js`, `GET {M4_URL}/conductores/cercanos`)
 
 Una llamada por solicitud. El radio lo decide M4 (radio inicial y ampliación según los conductores disponibles);
 M5 no manda radio, límite ni exclusiones, y tampoco filtra por radio.
@@ -170,9 +170,8 @@ M5 no manda radio, límite ni exclusiones, y tampoco filtra por radio.
 
 | M5 → M4 | Tipo |
 |---|---|
-| Ruta | `POST /api/v1/conductores/{conductor_id}/reserva` |
-| `estado_temporal` | `RESERVADO` para bloquear; `LIBERADO` para liberar |
-| `solicitud_id` | string (uuid) |
+| Reservar | `POST {M4_URL}/reserva`, cuerpo `{ conductor_id }` |
+| Liberar | `POST {M4_URL}/api/v1/liberacion` (configurable con `M4_RUTA_LIBERAR`), cuerpo `{ conductor_id, solicitud_id }` |
 
 - M5 reserva de a un conductor y solo crea ofertas para reservas confirmadas. La clave es
   `reservar:{solicitudId}:{conductorId}`; un conflicto 409 hace que M5 pruebe con el siguiente candidato.
@@ -182,17 +181,20 @@ M5 no manda radio, límite ni exclusiones, y tampoco filtra por radio.
 
 ### 7.3 Creación del viaje tras la asignación (M3 y M6)
 
-Después de que M5 confirma en su base al conductor ganador, consulta los datos del vehículo a M3 y crea
-el viaje en M6. M5 conserva el `tripId` real que devuelve M6 y lo devuelve a M3 junto con `status`.
+Después de que M5 confirma en su base al conductor ganador, consulta el vehículo activo a M3 y crea
+el viaje en M6. La asignación queda firme aunque M6 falle: M5 reintenta el alta de forma idempotente
+y la respuesta a M3 sigue siendo `200 { repetida }`.
 
 | Llamada | Contrato |
 |---|---|
-| M5 → M3 | `POST /api/v1/integration/drivers/dispatch-info`, cuerpo `{ conductor_id }` |
-| M3 → M5 | `vehiculo.vehiculo_id` y `vehiculo.tipo_vehiculo` |
-| M5 → M6 | `POST /trips`, `requestId`, `clientId`, `driverId`, `vehicleId`, tipo y coordenadas |
+| M5 → M3 | `GET {M3_URL}/api/v1/conductores/{id_conductor}/estado` (configurable con `M3_RUTA_ESTADO_CONDUCTOR`) |
+| M3 → M5 | `id_vehiculo_activo` (y `tipo_vehiculo` para validar el tipo) |
+| M5 → M6 | `POST {M6_URL}/api/v1/trips` con `requestId = solicitud_id`, `clientId`, `driverId`, `vehicleId`, `vehicleType` (`CAR`/`MOTORCYCLE`) y coordenadas |
+| M6 → M5 | `id` del viaje, guardado como `viajeId` y expuesto como `viaje_id` |
 
 - M6 recibe `Idempotency-Key: viaje:{solicitudId}`; reintentar la aceptación recupera el mismo viaje.
-- La ruta de creación de M6 es `/trips` y puede configurarse con `M6_RUTA_CREAR_VIAJE`.
+- Un `409` de M6 es terminal y queda registrado como `ERROR_INTEGRACION` no reintentable.
+- `VIAJE_CREADO` se registra en el historial como máximo una vez por solicitud/viaje.
 
 ### 7.4 Persistencia de distancia
 

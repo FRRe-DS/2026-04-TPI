@@ -32,8 +32,20 @@ const { crearRouterRespuesta } = require("./respuesta/rutas");
 const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutasConsulta");
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
-const { TipoEvento } = require("./comun/estados");
-const { registrarErrorIntegracion, tipoEventoContrato, esErrorNoReintentable } = require("./comun/historial");
+const { EstadoBusqueda, EstadoSolicitud, TipoEvento } = require("./comun/estados");
+const { validar } = require("./comun/validacion");
+const {
+  esquemaTrayectoEstimacion,
+  esquemaSolicitudInmediataCreate,
+  esquemaSolicitudDesdeReservaCreate,
+  esquemaCancelacionRequest,
+} = require("./comun/esquemasContrato");
+const {
+  registrarErrorIntegracion,
+  tipoEventoContrato,
+  esErrorNoReintentable,
+  detalleViajeCreado,
+} = require("./comun/historial");
 const { registrarSolicitudCreada, registrarSolicitudCerrada, registrarFuenteEnCurso, origenDeSolicitud } = require("./comun/metricas");
 
 const PUERTO = Number(process.env.PORT) || 3001;
@@ -49,9 +61,58 @@ const RATE_LIMIT_VENTANA_MS = enteroPositivo("RATE_LIMIT_VENTANA_MS", 60_000);
 const RATE_LIMIT_MAX = enteroPositivo("RATE_LIMIT_MAX", 120);
 const logger = crearLogger({ nivel: process.env.LOG_LEVEL || "info" });
 
+// Rutas publicadas del contrato (con o sin el prefijo /api/v1). Se exporta para poder verificar la
+// cobertura del formato Problema sin levantar la app completa.
+const RUTA_CONTRATO = /^\/(?:api\/v1\/)?(?:solicitudes(?:\/|$)|conductores\/|ofertas\/|offers\/)/;
+const esRutaContrato = (ruta) => RUTA_CONTRATO.test(ruta);
+
+function aIsoSeguro(valor) {
+  return valor instanceof Date ? valor.toISOString() : valor ?? undefined;
+}
+
+// El esquema no guarda el estado de búsqueda en la solicitud: se toma de la ronda cuando se consulta
+// y, si no está disponible, se deriva del estado de la solicitud (RF-5.6).
+function estadoBusquedaDeSolicitud(row) {
+  if (row.estadoBusqueda) return row.estadoBusqueda;
+  if (row.busqueda?.estado) return row.busqueda.estado;
+  switch (row.estado) {
+    case EstadoSolicitud.BUSCANDO: return EstadoBusqueda.ACTIVA;
+    case EstadoSolicitud.SIN_DISPONIBILIDAD: return EstadoBusqueda.AGOTADA;
+    case EstadoSolicitud.ASIGNADA:
+    case EstadoSolicitud.CANCELADA: return EstadoBusqueda.FINALIZADA;
+    default: return undefined;
+  }
+}
+
+// La tabla Solicitud no tiene `updatedAt`: la última actualización se deriva del último evento.
+// Se consulta solo al publicar la representación `Solicitud` del contrato.
+async function enriquecerSolicitud(prisma, row) {
+  if (!row) return row;
+  const consultar = (modelo, args) => {
+    const modeloPrisma = prisma?.[modelo];
+    return typeof modeloPrisma?.findFirst === "function"
+      ? Promise.resolve(modeloPrisma.findFirst(args)).catch(() => null)
+      : Promise.resolve(null);
+  };
+  const [busqueda, evento] = await Promise.all([
+    consultar("busqueda", {
+      where: { solicitudId: row.idSolicitud }, orderBy: { ronda: "desc" }, select: { estado: true },
+    }),
+    consultar("evento", {
+      where: { solicitudId: row.idSolicitud }, orderBy: { ocurridoEn: "desc" }, select: { ocurridoEn: true },
+    }),
+  ]);
+  return {
+    ...row,
+    ...(busqueda?.estado ? { estadoBusqueda: busqueda.estado } : {}),
+    ...(evento?.ocurridoEn ? { actualizadaEn: evento.ocurridoEn } : {}),
+  };
+}
+
 // Convierte el registro de Prisma al formato que consumen el frontend y los otros módulos.
 function mapSolicitud(row) {
-  const creadaEn = row.creadaEn instanceof Date ? row.creadaEn.toISOString() : row.creadaEn;
+  const creadaEn = aIsoSeguro(row.creadaEn);
+  const actualizadaEn = aIsoSeguro(row.actualizadaEn);
   return {
     // Formato interno consumido por el BFF actual.
     solicitudId: row.idSolicitud,
@@ -67,6 +128,7 @@ function mapSolicitud(row) {
     conductorId: row.conductorId,
     estado: row.estado,
     creadaEn,
+    actualizadaEn: actualizadaEn ?? creadaEn,
     // Campos snake_case definidos por docs/openapi-a.yml.
     solicitud_id: row.idSolicitud,
     cliente_id: row.idCliente,
@@ -78,7 +140,10 @@ function mapSolicitud(row) {
     conductor_id: row.conductorId ?? undefined,
     reserva_id: row.reservaId ?? undefined,
     tarifa_estimada: row.costo == null ? undefined : { moneda: row.moneda || "ARS", total_estimado: row.costo },
+    viaje_id: row.viajeId ?? undefined,
+    estado_busqueda: estadoBusquedaDeSolicitud(row),
     creada_en: creadaEn,
+    actualizada_en: actualizadaEn ?? creadaEn,
   };
 }
 
@@ -200,12 +265,18 @@ function crearPersistencia(prisma) {
       });
       return { count: resultado.count };
     },
+    // M6 usa `solicitudId` como requestId. Las filas creadas antes de v1.5.3 guardaban un UUID aparte
+    // en requestIdM6; se aceptan también para no perder el viaje ya creado en M6.
     actualizarViajeM6: async ({ solicitudId, requestIdM6, viajeId }) => {
-      const resultado = await prisma.solicitud.updateMany({
-        where: { idSolicitud: solicitudId, requestIdM6, estado: "asignada" },
-        data: { viajeId },
-      });
-      return { count: resultado.count };
+      const filtros = [{ idSolicitud: solicitudId, estado: "asignada" }];
+      if (requestIdM6 && requestIdM6 !== solicitudId) {
+        filtros.unshift({ idSolicitud: solicitudId, requestIdM6, estado: "asignada" });
+      }
+      for (const where of filtros) {
+        const resultado = await prisma.solicitud.updateMany({ where, data: { viajeId } });
+        if (resultado.count > 0) return { count: resultado.count };
+      }
+      return { count: 0 };
     },
   };
 
@@ -331,6 +402,25 @@ function crearDependencias(prisma) {
     },
     solicitudes: persistencia.solicitudes,
     registrarErrorIntegracion: (datos) => registrarErrorIntegracion(prisma, datos),
+    registrarViajeCreado: async ({ solicitudId, conductorId, viajeId }) => {
+      // M6 deduplica por requestId: un reintento puede devolver el mismo viaje. El evento se escribe
+      // como máximo una vez por solicitud/viaje (no hay unique en la base para este par).
+      const detalle = detalleViajeCreado(viajeId);
+      const yaRegistrado = await prisma.evento.findFirst({
+        where: { solicitudId, detalle },
+        select: { eventoId: true },
+      });
+      if (yaRegistrado) return;
+      await prisma.evento.create({
+        data: {
+          solicitudId,
+          tipo: TipoEvento.OFERTA,
+          conductorId,
+          ocurridoEn: new Date(),
+          detalle,
+        },
+      });
+    },
   });
   const buscador = crearBuscadorCandidatos({
     clienteM4: {
@@ -341,7 +431,7 @@ function crearDependencias(prisma) {
           tipo_vehiculo: String(pedido.tipo_vehiculo),
           limite: String(pedido.limite),
         });
-        return m4.get(`${process.env.M4_RUTA_BUSCAR || "/api/v1/conductores/cercanos"}?${query}`);
+        return m4.get(`${process.env.M4_RUTA_BUSCAR || "/conductores/cercanos"}?${query}`);
       },
     },
     candidatos: persistencia.candidatos,
@@ -353,7 +443,10 @@ function crearDependencias(prisma) {
     ? async ({ tipo, solicitudId, conductorId, motivo }) => {
       const datosViaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId);
       if (!datosViaje) return;
-      await m8Outbox.encolarHito({ tipo, solicitudId, datosViaje, conductorId, motivo });
+      // VIAJE_ASIGNADO se encola antes de que M6 cree el viaje; si el reintento ocurre después,
+      // el viaje ya guardado se informa junto con solicitudId (contrato x-integraciones.M8).
+      const viajeId = tipo === "VIAJE_ASIGNADO" ? datosViaje.viajeId : undefined;
+      await m8Outbox.encolarHito({ tipo, solicitudId, datosViaje, conductorId, motivo, viajeId });
     }
     : undefined;
   const deps = {
@@ -384,7 +477,7 @@ function crearDependencias(prisma) {
       origen_latitud: String(origenValidado.lat), origen_longitud: String(origenValidado.lng),
       destino_latitud: String(destinoValidado.lat), destino_longitud: String(destinoValidado.lng),
     });
-    const rutaBaseM4 = process.env.M4_RUTA_ESTIMACION || "/api/v1/rutas/estimacion";
+    const rutaBaseM4 = process.env.M4_RUTA_ESTIMACION || "/rutas/estimacion";
     const separador = rutaBaseM4.includes("?") ? "&" : "?";
     query.set("tipo_vehiculo", tipoVehiculo);
     const rutaM4 = `${rutaBaseM4}${separador}${query}`;
@@ -445,7 +538,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   // En las rutas publicadas del contrato, los errores usan el formato Problema de OpenAPI.
   // Se conserva `error` como campo de compatibilidad para el BFF del frontend.
   app.use((req, res, next) => {
-    const rutaContrato = /^\/(?:api\/v1\/)?(?:solicitudes(?:\/|$)|conductores\/|ofertas\/)/.test(req.path);
+    const rutaContrato = esRutaContrato(req.path);
     const json = res.json.bind(res);
     res.json = (body) => {
       if (!rutaContrato || res.statusCode < 400) return json(body);
@@ -491,6 +584,10 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     if (!verificador) return res.status(401).json({ error: "Autenticación requerida." });
     return autenticar(verificador)(req, res, next);
   };
+  // Los bodies del contrato son estrictos (additionalProperties: false) para quien viene con JWT.
+  // El BFF usa el token interno y conserva sus alias camelCase históricos.
+  const validarCuerpoContrato = (esquema) => (req, res, next) =>
+    req.esInterno ? next() : validar({ body: esquema })(req, res, next);
   const esOperadorOServicio = (identidad) =>
     identidad?.roles?.some((rol) => ["OPERADOR", "ADMINISTRADOR", "SOLICITUD-BE", "SERVICIO", "SERVICE"].includes(rol));
   const puedeVerSolicitud = (req, solicitud) =>
@@ -522,7 +619,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // RF-5.1: obtiene distancia y duración de M4 y pide a M7 el cálculo de tarifa.
-  app.post("/api/v1/solicitudes/estimacion", async (req, res, next) => {
+  app.post("/api/v1/solicitudes/estimacion", validarCuerpoContrato(esquemaTrayectoEstimacion), async (req, res, next) => {
     try {
       if (!validarRolClienteSiJwt(req, res)) return;
       if (typeof estimarTarifa !== "function") return res.status(503).json({ error: "La integración con M7 no está configurada." });
@@ -550,7 +647,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // Crea un viaje inmediato desde el frontend y arranca el despacho sin demorar la respuesta HTTP.
-  app.post("/api/v1/solicitudes", async (req, res, next) => {
+  app.post("/api/v1/solicitudes", validarCuerpoContrato(esquemaSolicitudInmediataCreate), async (req, res, next) => {
     try {
       const body = req.body || {};
       if (!validarRolClienteSiJwt(req, res)) return;
@@ -576,7 +673,9 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       })).digest("hex");
       const emailCliente = req.identidad?.email ||
         (req.esInterno && typeof body.cliente_email === "string" ? body.cliente_email : null);
-      const requestIdM6 = crypto.randomUUID();
+      // M6 usa el solicitud_id como requestId: se genera acá para que la columna y el id de la
+      // solicitud sean el mismo valor desde el alta (contrato v1.5.3, x-integraciones.M6).
+      const solicitudId = crypto.randomUUID();
       const claveIdempotencia = { clave, operacion, identidadId: String(idCliente) };
       const previa = await prisma.idempotenciaSolicitud.findUnique({ where: { clave_operacion_identidadId: claveIdempotencia } });
       if (previa) {
@@ -584,7 +683,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         const fila = await prisma.solicitud.findUnique({ where: { idSolicitud: previa.solicitudId } });
         if (!fila) return res.status(409).json({ error: "La solicitud asociada a la clave idempotente no existe." });
         res.location(`/api/v1/solicitudes/${encodeURIComponent(fila.idSolicitud)}`);
-        return res.status(200).json(mapSolicitud(fila));
+        return res.status(200).json(mapSolicitud(await enriquecerSolicitud(prisma, fila)));
       }
       await validarCliente(String(idCliente));
       const tarifa = await estimarTarifa({ origen: origenValidado, destino: destinoValidado, tipoVehiculo });
@@ -605,12 +704,13 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
             return { fila, repetida: true };
           }
           const fila = await tx.solicitud.create({ data: {
+            idSolicitud: solicitudId,
             idCliente: String(idCliente),
             emailCliente: emailValido(emailCliente) ? emailCliente : null,
             origenLat: origenValidado.lat, origenLng: origenValidado.lng,
             destinoLat: destinoValidado.lat, destinoLng: destinoValidado.lng,
             tipoVehiculo, vehiculo_id: null, costo, moneda: tarifa.moneda || "ARS",
-            tipoActivacion: "Inmediata", reservaId: null, requestIdM6, intentoDespacho: 1,
+            tipoActivacion: "Inmediata", reservaId: null, requestIdM6: solicitudId, intentoDespacho: 1,
             viajeId: null, estado: "pendiente",
           } });
           await tx.idempotenciaSolicitud.create({ data: {
@@ -644,7 +744,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         tipoVehiculo,
         ronda: solicitud.intentoDespacho ?? 1,
       }, req.log);
-      return res.status(repetida ? 200 : 201).json(mapSolicitud(solicitud));
+      return res.status(repetida ? 200 : 201).json(mapSolicitud(await enriquecerSolicitud(prisma, solicitud)));
     } catch (error) {
       if (error.code === "P2002") return res.status(409).json({ error: "Ya existe una solicitud para ese reservaId." });
       return next(error);
@@ -652,7 +752,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // RF-5.2: recibe de M9 una reserva activada. Solo acepta tokens de servicio autorizados.
-  app.post("/api/v1/solicitudes/desde-reserva", autenticar(verificador), requerirRol("SERVICIO", "reservas-be"), async (req, res, next) => {
+  app.post("/api/v1/solicitudes/desde-reserva", autenticar(verificador), requerirRol("SERVICIO", "reservas-be"), validar({ body: esquemaSolicitudDesdeReservaCreate }), async (req, res, next) => {
     try {
       const body = req.body || {};
       const idCliente = String(body.cliente_id || "").trim();
@@ -686,12 +786,14 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       if (!Number.isFinite(costo) || costo < 0 || !/^[A-Z]{3}$/.test(String(tarifa?.moneda || ""))) {
         throw Object.assign(new Error("La tarifa estimada de la reserva es inválida."), { status: body.tarifa_estimada ? 400 : 502 });
       }
+      const solicitudId = crypto.randomUUID();
       const solicitud = await prisma.$transaction(async (tx) => {
         const fila = await tx.solicitud.create({ data: {
+          idSolicitud: solicitudId,
           idCliente, emailCliente, origenLat: origen.lat, origenLng: origen.lng,
           destinoLat: destino.lat, destinoLng: destino.lng,
           tipoVehiculo, vehiculo_id: null, costo, moneda: tarifa.moneda || "ARS",
-          tipoActivacion: "Reserva", reservaId, requestIdM6: crypto.randomUUID(),
+          tipoActivacion: "Reserva", reservaId, requestIdM6: solicitudId,
           intentoDespacho: 1, viajeId: null, estado: "pendiente",
         } });
         await tx.evento.create({ data: {
@@ -734,7 +836,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     try {
       if (!req.esInterno && !esOperadorOServicio(req.identidad)) return res.status(403).json({ error: "Se requiere rol de operador o servicio." });
       const rows = await prisma.solicitud.findMany({ orderBy: { creadaEn: "desc" } });
-      res.json(rows.map(mapSolicitud));
+      res.json(await Promise.all(rows.map(async (row) => mapSolicitud(await enriquecerSolicitud(prisma, row)))));
     } catch (error) { next(error); }
   });
 
@@ -747,12 +849,12 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const row = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
       if (!row) return res.status(404).json({ error: "Solicitud no encontrada." });
       if (!puedeVerSolicitud(req, row)) return res.status(403).json({ error: "No tenés permiso para consultar esta solicitud." });
-      return res.json(mapSolicitud(row));
+      return res.json(mapSolicitud(await enriquecerSolicitud(prisma, row)));
     } catch (error) { next(error); }
   });
 
   // Cancela una solicitud que todavía no fue asignada y ejecuta la limpieza de ofertas y reservas.
-  app.post("/api/v1/solicitudes/:id/cancelar", async (req, res, next) => {
+  app.post("/api/v1/solicitudes/:id/cancelar", validarCuerpoContrato(esquemaCancelacionRequest), async (req, res, next) => {
     try {
       const actual = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
       if (!actual) return res.status(404).json({ error: "Solicitud no encontrada." });
@@ -778,13 +880,17 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       } else if (solicitud.estado.toLowerCase() !== "cancelada") {
         return res.status(409).json({ error: "La solicitud ya no puede cancelarse." });
       }
-      return res.json(mapSolicitud(solicitud));
+      return res.json(mapSolicitud(await enriquecerSolicitud(prisma, solicitud)));
     } catch (error) { next(error); }
   });
 
-  // Elimina una solicitud desde la función administrativa del frontend.
+  // Elimina una solicitud desde la función administrativa del frontend. No está en el contrato
+  // público: solo el token interno del BFF o un operador/servicio autorizado puede usarla.
   app.delete("/api/v1/solicitudes/:id", async (req, res, next) => {
     try {
+      if (!req.esInterno && !esOperadorOServicio(req.identidad)) {
+        return res.status(403).json({ error: "Se requiere rol de operador o servicio." });
+      }
       await prisma.solicitud.delete({ where: { idSolicitud: req.params.id } });
       res.json({ eliminado: true, solicitudId: req.params.id });
     } catch (error) {
@@ -952,4 +1058,12 @@ if (require.main === module) {
   });
 }
 
-module.exports = { crearApp, crearDependencias, crearPersistencia, iniciarServidor, mapSolicitud, crearVerificadorKeycloak };
+module.exports = {
+  crearApp,
+  crearDependencias,
+  crearPersistencia,
+  iniciarServidor,
+  mapSolicitud,
+  crearVerificadorKeycloak,
+  esRutaContrato,
+};

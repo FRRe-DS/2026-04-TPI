@@ -36,7 +36,7 @@ const TIPO_VEHICULO_M6 = Object.freeze({ AUTO: "CAR", MOTO: "MOTORCYCLE" });
 
 const { createHash } = require("node:crypto");
 
-function crearNotificaciones({ clienteM3, clienteM4, clienteM6, rutas, logger, obtenerVehiculoConductor, solicitudes, registrarErrorIntegracion }) {
+function crearNotificaciones({ clienteM3, clienteM4, clienteM6, rutas, logger, obtenerVehiculoConductor, solicitudes, registrarErrorIntegracion, registrarViajeCreado }) {
   if (!clienteM3 || !clienteM4 || !clienteM6) throw new Error("Faltan clienteM3, clienteM4 y/o clienteM6");
   const requeridas = ["m3EnviarOfertas", "m6ConductorAsignado", "m4ReservarConductor", "m4LiberarConductor"];
   if (requeridas.some((nombre) => typeof rutas?.[nombre] !== "function")) {
@@ -152,11 +152,20 @@ function crearNotificaciones({ clienteM3, clienteM4, clienteM6, rutas, logger, o
       if (typeof tripId !== "string" || tripId.length === 0) {
         throw await falla("m6", Object.assign(new Error("M6 no devolvió el identificador del viaje."), { estado: 502 }));
       }
+      let viajePersistido = true;
       if (typeof solicitudes?.actualizarViajeM6 === "function") {
         const actualizado = await solicitudes.actualizarViajeM6({ solicitudId, requestIdM6, viajeId: tripId });
-        if (actualizado?.count === 0) {
-          throw Object.assign(new Error("No se pudo guardar el viaje creado por M6."), { estado: 503 });
+        viajePersistido = actualizado?.count !== 0;
+        if (!viajePersistido) {
+          // M6 deduplica por requestId: un reintento puede devolver el mismo viaje que ya estaba guardado.
+          const actual = await solicitudes?.obtenerDatosViaje?.(solicitudId);
+          if (actual?.viajeId !== tripId) {
+            throw Object.assign(new Error("No se pudo guardar el viaje creado por M6."), { estado: 503 });
+          }
         }
+      }
+      if (viajePersistido) {
+        await registrarViajeCreado?.({ solicitudId, conductorId, viajeId: tripId });
       }
       return tripId;
     },
