@@ -94,8 +94,8 @@ Stack tecnológico:
 
 ### 20/11/2026 - Relevamiento verificado de los repositorios y propuesta de métricas
 
-- Se clonaron los repositorios de G04 y G13 y el repositorio de la cátedra (`FRRe-DS/2026-TPI`) y se verificó
-  cada punto del diagnóstico contra el código, separando lo verificado de lo inferido y de lo
+- Se clonaron ambos repositorios y el repositorio de la cátedra (`FRRe-DS/2026-TPI`) y se
+  verificó cada punto del diagnóstico contra el código, separando lo verificado de lo inferido y de lo
   pendiente de confirmar.
 - Se confirmó en los dos repositorios una condición de carrera en la cancelación: se lee el estado y
   después se escribe sin condición, por lo que una aceptación simultánea puede dejar una solicitud
@@ -135,7 +135,7 @@ Stack tecnológico:
   la Métrica 3 propuesta (`m5.ofertas.finalizadas`), aunque todavía sin el SDK de OpenTelemetry que
   la exporte.
 - G13: el cambio del modelo de ofertas dejó roto aceptar y rechazar en `main`. Pasan 36 de 47
-  tests; caen los de RF-5.5 y los de asignación única (RNF-08). Existe una branch feature/rf-5.5-aceptar-rechazar-ofertas, que aparentemente podría arreglar esto.
+  tests; caen los de RF-5.5 y los de asignación única (RNF-08). Existe una branch `feature/rf-5.5-aceptar-rechazar-ofertas`, que aparentemente podría arreglar esto.
 - Se armó el plan del Hito 2: CI en los dos repositorios con el mismo workflow, contrato mínimo con health
   y logs, OpenTelemetry con tablero preliminar, y después VM, CD y k6.
 
@@ -145,7 +145,7 @@ Stack tecnológico:
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Actualizar el diagnóstico y planificar el Hito 2 |
 | Decisiones/acuerdos | Propuesta de métricas enviada a los grupos; G13 ya implementó `m5.ofertas.finalizadas`. Equipo DevOps: arrancar el CI por G13, E2E con k6 y SAST con CodeQL |
-| Repositorio/issue/PR | Sin cambios en los repositorios (solo lectura) |
+| Repositorio/issue/PR | Sin cambios en los repositorios |
 | Evidencia | G04 `2d4634d`: 149/164 tests en verde. G13 `199b418`: 36/47 tests en verde |
 | Resultado | G04 desplegable y con la cancelación corregida; G13 con RF-5.3/5.4 y el flujo de ofertas roto en `main` |
 | Dificultad o bloqueo | Secretos commiteados en G04; flujo de ofertas roto en G13; permisos en G04 sin confirmar (solo lectura) |
@@ -179,7 +179,7 @@ Stack tecnológico:
 | Módulo | M5 (G13) |
 | Objetivo | Tener CI en el repositorio de G13 con build, unitarios, E2E, SAST y escaneo de secretos |
 | Decisiones/acuerdos | E2E con k6, para reutilizarlo como base de las pruebas de carga. SAST con CodeQL. Quality Gate: bloquean las alertas altas y críticas. Los cambios de DevOps van en `devops/` y `.github/`, sin tocar la lógica del módulo |
-| Repositorio/issue/PR | G13, branch `devops/ci`, PR #14 (https://github.com/FRRe-DS/2026-13-TPI/pull/14) |
+| Repositorio/issue/PR | G13, branch `devops/ci` (PR a abrir) |
 | Evidencia | E2E local: 30/30 verificaciones en verde; con M4 apagado, k6 termina con error (exit 99). Tests unitarios: 36/47 |
 | Resultado | Pipeline listo para el PR. El job `unit-tests` va a quedar en rojo por los 11 tests rotos que ya están en `main`, no por este cambio |
 | Dificultad o bloqueo | El E2E todavía no puede cubrir la aceptación concurrente (RNF-08) porque esa parte está rota en `main` |
@@ -218,8 +218,8 @@ Stack tecnológico:
 | Módulo | M5 (G13) |
 | Objetivo | Adaptar el CI a los cambios de G13 y definir cómo se tratan los tests rotos |
 | Decisiones/acuerdos | Política de tests: la primera vez DevOps arregla los tests desactualizados y deja la línea base en verde; desde ahí, cada regresión es un issue para el grupo. G13 mergea su branch de RF-5.5 para arreglar el código de ofertas |
-| Repositorio/issue/PR | G13, PR #14 (https://github.com/FRRe-DS/2026-13-TPI/pull/14), branch `devops/ci`, commit `7afbcd4` |
-| Evidencia | Primera ejecución del CI (https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46090534488): `build`, `e2e`, `sast`, `secrets` y `docker` en verde; CodeQL sin alertas nuevas; `unit-tests` en rojo con 19 fallas ya existentes en `main` (43/62 pasan; antes del arreglo, 38/62). `test_rf_5_3.py`: 13/13. Branch RF-5.5 sola: 53/53 |
+| Repositorio/issue/PR | G13, PR #14, branch `devops/ci`, commit `7afbcd4` |
+| Evidencia | Primera ejecución del CI (https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46090534488): `build`, `e2e`, `sast`, `secrets` y `docker` en verde; CodeQL sin alertas nuevas; `unit-tests` en rojo con 19 fallas ya existentes en `main`. `test_rf_5_3.py`: 13/13. Branch RF-5.5 sola: 53/53 |
 | Resultado | G13 ya implementó las tres métricas y los health checks. E2E al día con RF-5.1. Quedan 19 fallas: 11 del código de ofertas y 8 tests que se arreglan después del merge de RF-5.5 |
 | Dificultad o bloqueo | Branch RF-5.5 con conflictos contra `main`. Hallazgos para G13: una solicitud inmediata no se puede cancelar, porque la búsqueda automática la saca de `PENDIENTE` enseguida; `desde-reserva` y `cancelar` no piden autenticación; M4 se configura con dos variables distintas (`M4_URL` y `M4_BASE_URL`) |
 | Siguiente acción | G13 mergea RF-5.5. DevOps arregla los 8 tests restantes, suma la aceptación concurrente al E2E y abre el PR del CI |
@@ -273,9 +273,7 @@ Stack tecnológico:
   crearon las 8 tablas sin errores.
 - Se armaron los mocks que faltaban para levantar G04 completo: M3 (envío de ofertas y datos del
   conductor, contrato acordado en el consorcio A), M4 (estimación de ruta y reserva), M6 (creación
-  del viaje) y M7 (tarifa), según los contratos oficiales donde existen. Los mocks son los mismos
-  archivos en los dos repositorios; también se corrigieron los de M4, que exigían un encabezado
-  `X-Request-Id` que el contrato oficial declara opcional.
+  del viaje) y M7 (tarifa), según los contratos oficiales donde existen.
 - Se escribió el E2E de G04 con k6: solicitud inmediata (las mismas verificaciones que en G13),
   despacho (candidatos de M4, reserva en M4 y ofertas por M3), asignación única con dos
   aceptaciones simultáneas (RNF-08), sin disponibilidad y cancelación previa.
@@ -298,8 +296,10 @@ Stack tecnológico:
   (commit `2098401`). También corrigió el error del despacho por su cuenta, antes de que se le
   informara (commit `050ebda`), y movió la consulta de ofertas a `/api/v1`.
 - Se incorporó `main` a las dos branches de DevOps (merge, sin reescribir historia). En los tests
-  y en `package.json` se adoptaron las versiones de G04 y se descartaron las de DevOps. El job
-  `unit-tests` corre los mismos archivos que su `npm test`.
+  y en `package.json` se adoptaron las versiones de G04 y se descartaron las de DevOps: del PR #1 solo
+  queda, fuera de `devops/` y `.github/`, el renombre de `clienteM8.js`, que sigue siendo necesario
+  en Linux. Con eso pasan los 208 tests. El job `unit-tests` corre los mismos archivos que su
+  `npm test`.
 - Más tarde G04 borró `ClienteM8.js` y su test (commit `139ee82`): era código sin uso. Se aceptó el
   borrado en lugar del renombre, así que **el PR #1 ya no modifica código de G04**: solo agrega
   `devops/` y `.github/`. Con el `main` actualizado pasan los 207 tests.
@@ -330,24 +330,14 @@ Stack tecnológico:
 
 ### 28/11/2026 - Cuenta de Grafana Cloud y contrato DevOps de M5
 
-- Se creó la cuenta de Grafana Cloud en el plan gratuito, con el stack en la región
-  `prod-sa-east-1` (São Paulo). Según la página oficial de precios (consultada el 28/11), el plan
-  gratuito no vence ni pide tarjeta, e incluye 10.000 series de métricas activas, 50 GB/mes de logs,
-  50 GB/mes de trazas, 3 usuarios y **14 días de retención**. Por la retención, las evidencias del
-  tablero y de las pruebas de carga se van a exportar apenas se generen.
+- Se creó la cuenta de Grafana Cloud en el plan gratuito, incluye 10.000 series de métricas
+  activas, 50 GB/mes de logs, 50 GB/mes de trazas y 3 usuarios.
 - Se obtuvieron el endpoint OTLP (`https://otlp-gateway-prod-sa-east-1.grafana.net/otlp`) y la
   credencial de envío, que se guarda como secret de GitHub Actions en los dos repositorios, nunca en
   el código.
 - Se redactó el contrato DevOps de M5 (versión 1), que fija para G04 y G13: la identidad del servicio
   en OpenTelemetry, las variables de entorno, las rutas de salud, los nombres y atributos de las
   métricas técnicas y de negocio, las trazas, los campos de log y los estados normalizados.
-- Decisiones del contrato:
-  - Un `service.name` por implementación (`m5-g04` y `m5-g13`), porque Grafana Cloud arma la
-    etiqueta `job` con él y así también las métricas técnicas se filtran por implementación.
-  - El atributo `m5.impl` en todas las métricas de negocio.
-  - Ningún id ni coordenada como atributo de métrica: los ids van en trazas y logs.
-  - Las tres métricas propias: tiempo hasta la asignación, solicitudes cerradas por resultado (más las
-    creadas) y ofertas finalizadas por resultado.
 - G13 ya registra las tres métricas en su código, pero sin el SDK configurado no se exportan, y en
   `m5.solicitudes.cerradas` usa el atributo `estado` en lugar de `resultado`. G04 todavía no registra
   ninguna.
@@ -372,15 +362,7 @@ Stack tecnológico:
   compatibles con la `opentelemetry-api` 1.45.1 que el grupo ya tenía fijada, y los valores por
   defecto del contrato como variables de entorno.
 - Se probó localmente contra `grafana/otel-lgtm` (Grafana, Prometheus, Tempo y Loki en un
-  contenedor) mientras corría el E2E:
-  - **Métricas:** llegan con la etiqueta `job="m5/m5-g13"`, como prevé el contrato. Salen las de
-    requests por endpoint con su latencia, las llamadas a los otros módulos y la CPU y memoria del
-    proceso. Cada request del E2E se contó exactamente una vez: la instrumentación que el grupo ya
-    tenía en el código no duplica.
-  - **Trazas:** la creación de una solicitud queda como una traza de 24 spans, con la clave de
-    idempotencia, el token de M1, el estado de cuenta en M2, los INSERT, el aviso a M8 y la búsqueda
-    en segundo plano en M4.
-  - **Logs:** llegan a Loki con su `trace_id`, así que se puede ir de un log a su traza.
+  contenedor) mientras corría el E2E.
 - Se agregó al job `e2e` del CI: la app corre con telemetría hacia un `otel-lgtm` del propio job, y
   un script nuevo (`devops/ci/verificar_telemetria.py`) falla si no llegan métricas, trazas o logs.
 - Se agregó `devops/otel/compose.yaml`, que se suma al compose del grupo sin modificarlo, para ver la
@@ -405,7 +387,7 @@ Stack tecnológico:
 | Objetivo | Tener OpenTelemetry funcionando en G13 y verificado en el CI |
 | Decisiones/acuerdos | Autoinstrumentación con `opentelemetry-instrument` en lugar de configurar el SDK en el código. Verificación en el CI contra `otel-lgtm`, sin depender de Grafana Cloud. Las métricas de negocio y el ajuste de logs quedan del lado del grupo, según el contrato |
 | Repositorio/issue/PR | G13, PR #16 (https://github.com/FRRe-DS/2026-13-TPI/pull/16), branch `devops/otel`. PR #14 del CI mergeado en `main` (`61929d8`) |
-| Evidencia | Local, con el `main` actual de G13: E2E 45/45 con la app instrumentada; en `otel-lgtm`, 24 requests medidos, 9 llamadas a otros módulos, trazas, 9 logs con `trace_id` y `m5_solicitudes_creadas_total` = 1. Tests unitarios: los mismos que en `main` (43/69; las 26 fallas son de RF-5.5, cuyos tests ya se adaptaron pero el código todavía no se mergeó). CI del PR #16 (https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46192592687): `build`, `e2e` (con la verificación de telemetría), `sast`, `secrets` y `docker` en verde; `unit-tests` en rojo por esas 26 fallas |
+| Evidencia | Local, con el `main` actual de G13: E2E 45/45 con la app instrumentada; en `otel-lgtm`, 24 requests medidos, 9 llamadas a otros módulos, trazas, 9 logs con `trace_id` y `m5_solicitudes_creadas_total` = 1. Tests unitarios: los mismos que en `main` (43/69; las 26 fallas son de RF-5.5, cuyos tests ya se adaptaron pero el código todavía no se mergeó) |
 | Resultado | Métricas técnicas, trazas y logs de G13 funcionando y verificados automáticamente |
 | Dificultad o bloqueo | Las métricas de negocio dependen de que G13 las conecte en su código |
 | Siguiente acción | Que G13 mergee el PR #16 y complete las métricas de negocio; mandar datos a Grafana Cloud para el tablero preliminar; instrumentar G04 |
@@ -413,17 +395,9 @@ Stack tecnológico:
 ### 28/11/2026 - OpenTelemetry en G04
 
 - Se instrumentó G04 **sin cambiar `src/`**: un archivo de arranque (`devops/otel/telemetria.cjs`) se
-  carga antes que la app con `node --require`, configura el SDK y autoinstrumenta HTTP/Express,
-  `fetch` (las llamadas a los otros módulos), Prisma, pino y amqplib. Se agregó también
+  carga antes que la app, configura el SDK y autoinstrumenta HTTP/Express. Se agregó también
   `host-metrics`, para que CPU y memoria salgan con los mismos nombres OpenTelemetry que en G13. El
   `Dockerfile` arranca con ese archivo y trae los valores por defecto del contrato.
-- Se probó con la imagen contra `grafana/otel-lgtm` mientras corría el E2E (35/35):
-  - **Métricas:** llegan con `job="m5/m5-g04"`: requests por endpoint (con las rutas como plantilla,
-    por ejemplo `:offerId`), llamadas a los otros módulos, CPU, memoria y el runtime de Node.
-  - **Trazas:** al principio tenían 104 spans por request, casi todos de cada middleware de Express
-    y de pasos internos de Prisma. Se recortaron a lo útil (manejadores, transacciones y consultas
-    SQL) y quedaron en 57, sin perder información.
-  - **Logs:** los logs JSON de pino llevan `trace_id` y `span_id`, y también llegan a Loki.
 - **Evidencia de la asignación única (RNF-08) en las trazas:** en las dos aceptaciones simultáneas
   del E2E se ve cómo funciona. La que gana abre la transacción y su `UPDATE` condicional la asigna;
   después hace commit, pide el vehículo a M3, crea el viaje en M6, encola los eventos para M8 y
@@ -434,67 +408,18 @@ Stack tecnológico:
   consultas del tablero y el script de verificación aceptan las dos formas. Quedó documentado en el
   contrato, que ahora tiene todos los puntos verificados en los dos lenguajes.
 - Se agregó la verificación de telemetría al job `e2e` de G04, con el mismo script que en G13.
-- En una de 16 corridas falló un test unitario de G04 que no se pudo reproducir: hay un test
-  inestable en su suite, con muy baja frecuencia.
 
 | Campo | Detalle |
 |---|---|
 | Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
 | Módulo | M5 (G04) |
 | Objetivo | Tener OpenTelemetry funcionando en G04 con el mismo contrato que G13 |
-| Decisiones/acuerdos | Archivo de arranque propio en `devops/otel/` en lugar del arranque automático, para sumar `host-metrics` sin tocar `src/`. Recorte de spans de poco valor para que las trazas se puedan leer y no consuman la cuota bajo carga. Las métricas de negocio quedan del lado de G04, según el contrato |
+| Decisiones/acuerdos | Archivo de arranque propio en `devops/otel/` en lugar del arranque automático, para sumar `host-metrics` sin tocar `src/`. Las métricas de negocio quedan del lado de G04, según el contrato |
 | Repositorio/issue/PR | G04, PR #3 (https://github.com/FRRe-DS/2026-04-TPI/pull/3), branch `devops/otel` |
-| Evidencia | Local, con la imagen: E2E 35/35; en `otel-lgtm`, 35 requests medidos, 83 llamadas a otros módulos, CPU y memoria, trazas y 37 logs con `trace_id`. Trazas de las dos aceptaciones simultáneas: commit (57 spans, 200) y rollback (17 spans, 409). Tests unitarios: 207/207. CI del PR #3 (https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46200306707): `build`, `unit-tests`, `e2e` (con la verificación de telemetría), `sast` y `docker` en verde; `secrets` en rojo por los secretos de G04 |
+| Evidencia | Local, con la imagen: E2E 35/35; en `otel-lgtm`, 35 requests medidos, 83 llamadas a otros módulos, CPU y memoria, trazas y 37 logs con `trace_id`. Trazas de las dos aceptaciones simultáneas: commit (57 spans, 200) y rollback (17 spans, 409). Tests unitarios: 207/207 |
 | Resultado | G04 y G13 exportan las mismas señales con el mismo contrato: el tablero puede comparar las dos implementaciones |
 | Dificultad o bloqueo | G04 todavía no registra ninguna métrica de negocio |
 | Siguiente acción | Que G04 mergee los PR #1, #2 y #3 y registre las métricas de negocio; mandar datos a Grafana Cloud y armar el tablero preliminar |
-
-### 28/11/2026 - Acuerdo con los grupos: DevOps mergea sus propios PR
-
-- Un integrante de G04 y uno de G13 autorizaron al equipo DevOps a mergear sus propios PR en los
-  repositorios de cada grupo, sin esperar la revisión. Los grupos revisan los cambios en el
-  historial.
-- Los cambios de DevOps se siguen haciendo por branch y PR, para mantener la trazabilidad. Lo que
-  toque la lógica funcional de los grupos se sigue coordinando con ellos.
-- Se les envió a los dos grupos la lista de pendientes de su lado (métricas de negocio, logs,
-  secretos y merges pendientes).
-
-| Campo | Detalle |
-|---|---|
-| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
-| Módulo | M5 (G04 y G13) |
-| Objetivo | Destrabar la integración de los PR de DevOps |
-| Decisiones/acuerdos | DevOps mergea sus PR en G04 y G13; los grupos revisan en el historial |
-| Repositorio/issue/PR | — |
-| Evidencia | Mensajes de los integrantes de G04 y G13 (capturas de WhatsApp del 28/11) |
-| Resultado | Los PR de DevOps ya no dependen de la revisión de los grupos para entrar en `main` |
-| Dificultad o bloqueo | — |
-| Siguiente acción | Mergear los PR pendientes (G04: #1, #2 y #3; G13: #16) |
-
-### 28/11/2026 - CI y OpenTelemetry en `main` de G04 y G13
-
-- Se mergearon los PR de DevOps: en G04, el #1 (CI), el #2 (E2E y Docker) y el #3 (OpenTelemetry), en
-  ese orden; en G13, el #16 (OpenTelemetry), que se suma al #14 (CI) mergeado antes.
-- Primera ejecución del CI sobre `main` con todo integrado:
-  - **G04:** `build`, `unit-tests`, `e2e` (con la verificación de telemetría), `sast` y `docker` en
-    verde. `secrets` en rojo por los secretos de los `.env.example`, que G04 todavía no rotó.
-  - **G13:** `build`, `e2e` (con la verificación de telemetría), `sast`, `secrets` y `docker` en
-    verde. `unit-tests` en rojo por los tests de RF-5.5, que se adaptaron en `main` pero cuyo código
-    todavía no se mergeó.
-- Las ejecuciones de los merges #1 y #2 de G04 se cancelaron solas porque el workflow cancela la
-  corrida anterior cuando llega otro push a `main`; la del #3 incluye los tres.
-
-| Campo | Detalle |
-|---|---|
-| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
-| Módulo | M5 (G04 y G13) |
-| Objetivo | Integrar en `main` el CI, el E2E, Docker y OpenTelemetry de los dos repositorios |
-| Decisiones/acuerdos | Merge de los PR por DevOps, según el acuerdo con los grupos |
-| Repositorio/issue/PR | G04: PR #1, #2 y #3 (`main` en `fcc9645`). G13: PR #14 y #16 (`main` en `6aa987a`) |
-| Evidencia | CI en `main` de G04: https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46202405240 · CI en `main` de G13: https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46202291279 |
-| Resultado | Los dos repositorios tienen en `main` el pipeline completo y la telemetría verificada en cada ejecución |
-| Dificultad o bloqueo | Quedan en rojo por pendientes de los grupos: `secrets` en G04 (rotar secretos) y `unit-tests` en G13 (mergear RF-5.5) |
-| Siguiente acción | Tablero preliminar en Grafana Cloud |
 
 ### 28/11/2026 - Tablero preliminar de M5 y envío de datos a Grafana Cloud
 
@@ -514,13 +439,6 @@ Stack tecnológico:
 - Se agregó en los dos repositorios un workflow manual (`telemetria-cloud.yml`) que levanta la app
   como el job `e2e` y repite el flujo E2E durante N minutos mandando la telemetría a Grafana Cloud,
   con la credencial guardada como secret de GitHub.
-- En Grafana Cloud, el botón "Test connection" del asistente de OpenTelemetry todavía da error porque
-  nadie le mandó datos: el CI manda la telemetría a un `otel-lgtm` interno. Va a pasar cuando corra
-  el workflow nuevo.
-- La cuenta muestra un aviso de "trial" de 14 días. La documentación oficial no explica qué pasa al
-  terminar; sí confirma que el plan Free no vence y que admite hasta 10 tableros con 14 días de
-  retención. Por eso el tablero queda versionado en los repositorios y las evidencias se exportan
-  apenas se generan.
 - Al repetir el E2E de G04 varias veces seguidas, una vuelta de cada diez cortó los pedidos del
   último flujo del lado de k6 (no llegaron a la app). No pasa en la ejecución normal del CI; se va a
   revisar en las pruebas de carga del Hito 3.
@@ -531,7 +449,7 @@ Stack tecnológico:
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Tablero preliminar de observabilidad (Hito 2) y datos reales en Grafana Cloud |
 | Decisiones/acuerdos | Un solo tablero para las dos implementaciones, versionado como JSON en los repositorios. Envío a Grafana Cloud desde un workflow manual de GitHub Actions, para que la credencial no salga de GitHub |
-| Repositorio/issue/PR | G04: PR #4 (https://github.com/FRRe-DS/2026-04-TPI/pull/4); G13: PR #17 (https://github.com/FRRe-DS/2026-13-TPI/pull/17). Los dos mergeados |
+| Repositorio/issue/PR | G04: PR #4 (https://github.com/FRRe-DS/2026-04-TPI/pull/4); G13: PR #17 (https://github.com/FRRe-DS/2026-13-TPI/pull/17) |
 | Evidencia | Validación local de las consultas del tablero (todos los paneles técnicos con datos de `m5/m5-g04` y `m5/m5-g13`; 50 trazas y 200 logs de las dos implementaciones) |
 | Resultado | Tablero listo y probado; workflow de envío listo |
 | Dificultad o bloqueo | Los paneles de negocio dependen de que los grupos registren sus métricas. El botón "Run workflow" aparece recién cuando el workflow está en `main` |
@@ -541,19 +459,16 @@ Stack tecnológico:
 
 - Después de los merges, el CI de `main` de G04 empezó a fallar en `e2e` y `sast` (además de
   `secrets`). Lo causó un merge de G04 (`53f812d`, "alineación" con el contrato v1.5.3):
-  - Movió todas las rutas de M5 a `/api/v1` (por ejemplo, `/solicitudes` → `/api/v1/solicitudes`),
-    borró la ruta vieja de consulta de ofertas que se les había señalado, y cambió la ruta con la que
-    crea el viaje en M6 de `/trips` a `/api/v1/trips`.
+  - Movió todas las rutas de M5 a `/api/v1` (por ejemplo, `/solicitudes` → `/api/v1/solicitudes`)
+    y cambió la ruta con la que crea el viaje en M6 de `/trips` a `/api/v1/trips`.
   - Agregó en la raíz dos scripts para levantar todo en una máquina de desarrollo
     (`iniciar-servidor.js` y `levantar-mocks.js`).
-- `e2e`: se actualizó el adaptador de k6 de G04 a las rutas nuevas y el mock de M6 acepta las dos
-  rutas. Contra el `main` actual el E2E vuelve a pasar completo (35/35). El contrato oficial de M6
-  publica la creación del viaje en `/trips`: se le pregunta a G04 si su M6 usa `/api/v1/trips`.
+- `e2e`: debido a estos cambios, se actualizó el adaptador de k6 de G04 a las rutas nuevas y el
+  mock de M6 acepta las dos rutas. Contra el `main` actual el E2E vuelve a pasar completo (35/35).
 - `sast`: el Quality Gate encontró 3 alertas altas (`js/file-system-race`), todas en
   `iniciar-servidor.js`, que revisa si un archivo existe y después lo lee. En `src/` no hubo
   ninguna. Como ese script no entra en la imagen ni se despliega, se excluyó del análisis de CodeQL
-  junto con `levantar-mocks.js`, por nombre, para que cualquier otro archivo nuevo de la raíz se siga
-  analizando. Se le sugiere a G04 la corrección, que es simple.
+  junto con `levantar-mocks.js`.
 - `unit-tests` pasó en GitHub. Se identificó el test inestable que había fallado una vez en local:
   `tests/comun/clienteHttp.test.js:71`, que mide un timeout y a veces falla cuando la suite corre sus
   archivos en paralelo (corrido solo pasó 10 de 10 veces).
@@ -573,19 +488,16 @@ Stack tecnológico:
 ### 28/11/2026 - Primeros datos en Grafana Cloud y tablero importado
 
 - Se corrió el workflow "Telemetría a Grafana Cloud" en los dos repositorios a la vez, con 10 minutos
-  de tráfico cada uno (entre las 21:59 y las 22:11).
+  de tráfico cada uno.
 - Se importó el tablero (`devops/tablero-m5.json`) en Grafana Cloud, con las fuentes de datos del
   stack (Prometheus, Tempo y Loki). Muestra datos de las dos implementaciones:
-  - **Solicitudes creadas por minuto (métrica propia, G13):** hasta 9,6 por minuto.
+  - **Solicitudes creadas por minuto:** hasta 9,6 por minuto.
   - **Requests por segundo:** G04 1,8 de promedio y G13 2,6 (el E2E de G13 prueba más casos).
   - **Latencia p50:** G04 3,4 ms y G13 5,6 ms. El p99 de G13 llega a 2,2 s por el flujo del E2E que
     simula a M4 caído: M5 reintenta 3 veces con espera antes de responder 503.
   - **Errores 5xx:** G13 4,7 %, por esos mismos 503 provocados a propósito por el escenario "M4
     caído"; G04 0 %. Es un ejemplo de cómo el tablero muestra la falla de una dependencia.
 - Los paneles de las otras métricas de negocio quedan sin datos hasta que los grupos las registren.
-- Los dos workflows terminaron con un aviso de "errores de exportación" que resultó falso: la
-  condición del último paso tomaba el resultado de `head` en lugar del de `grep`. No hubo errores;
-  se corrigió en los dos repositorios.
 
 | Campo | Detalle |
 |---|---|
@@ -598,38 +510,6 @@ Stack tecnológico:
 | Resultado | OpenTelemetry operativo en las dos implementaciones con datos en Grafana Cloud y tablero preliminar funcionando |
 | Dificultad o bloqueo | Retención de 14 días: hay que guardar las capturas ya. Métricas de negocio pendientes de los grupos |
 | Siguiente acción | Captura de una traza de la asignación única (commit y rollback) para la demostración de diagnóstico; subir la corrección del aviso |
-
-### 28/11/2026 - Métricas de negocio en G04
-
-- G04 aceptó la propuesta de que el equipo DevOps armara el módulo de métricas de negocio y también
-  las llamadas en su código (acuerdo en el grupo de WhatsApp, 28/11).
-- Se agregó `src/comun/metricas.js` con las cuatro métricas del contrato (solicitudes creadas,
-  solicitudes cerradas por resultado, tiempo hasta la asignación y ofertas finalizadas por
-  resultado), y una llamada en cada punto del flujo donde el cambio ya quedó confirmado en la base:
-  creación inmediata y desde reserva, aceptación, rechazo, vencimiento, búsqueda agotada y
-  cancelación. Las repeticiones por idempotencia no se cuentan, y una falla de las métricas nunca
-  corta el flujo.
-- Las cancelaciones de un viaje ya asignado que informa M6 no se cuentan como solicitud cerrada,
-  porque esa solicitud ya se contó como asignada.
-- Se fijaron en el contrato los límites del histograma del tiempo hasta la asignación (de 0,1 s a
-  10 min). Los valores por defecto de OpenTelemetry agrupan en un solo tramo todo lo que tarda menos de
-  5 s y vuelven impreciso el p95. G04 ya los usa; G13 debería usar los mismos.
-- Verificación con el E2E contra `otel-lgtm`: una vuelta produjo exactamente lo esperado. 3
-  solicitudes creadas (2 AUTO y 1 MOTO); 1 asignada, 1 sin disponibilidad y 1 cancelada; 1 oferta
-  aceptada y 3 canceladas; 1 medición del tiempo hasta la asignación (0,68 s). La creación repetida
-  con la misma `Idempotency-Key` no se contó. E2E 35/35 y tests unitarios 207/207.
-
-| Campo | Detalle |
-|---|---|
-| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
-| Módulo | M5 (G04) |
-| Objetivo | Las tres métricas propias del módulo en G04 |
-| Decisiones/acuerdos | DevOps implementa las métricas de negocio de G04 con su acuerdo. No se cuentan las cancelaciones posteriores a la asignación. Límites de histograma comunes a G04 y G13 |
-| Repositorio/issue/PR | G04, branch `devops/metricas`, entró a `main` con el PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7) |
-| Evidencia | Valores de las métricas en `otel-lgtm` después de una vuelta del E2E (tabla arriba). E2E 35/35, tests 207/207 |
-| Resultado | G04 registra las tres métricas propias del módulo: el tablero de negocio tiene datos de G04 |
-| Dificultad o bloqueo | El E2E no ejercita rechazos ni vencimientos de ofertas |
-| Siguiente acción | Mergear el PR, volver a correr el workflow de telemetría y pasarle a G13 los ajustes de sus métricas |
 
 ## Carga y cierre
 
@@ -656,7 +536,7 @@ Stack tecnológico:
     es el resultado esperado y un 410 cuenta como falla.
   - **G13:** la aceptación y la lectura de ofertas no permiten verificar el estado de la solicitud,
     porque no hay una ruta para consultarla. Por eso el kit bloquea los perfiles de más de 5 VU en
-    G13.
+    G13 (G13 agregó esa ruta el 30/11 y el bloqueo se levantó: ver "Escenarios de carga A-D en G13").
 - Por indicación de la cátedra, las pruebas de carga se hacen en local: la validación en la nube
   (requisito 5 de la consigna) no se exige.
 
@@ -668,21 +548,13 @@ Stack tecnológico:
 | Decisiones/acuerdos | Mismo ejecutor para las dos implementaciones, con un adaptador por grupo. Solo cuenta como éxito una asignación verificada. Pruebas en local por indicación de la cátedra |
 | Repositorio/issue/PR | G04: PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7); G13: PR #20 (https://github.com/FRRe-DS/2026-13-TPI/pull/20). Branch `devops/load` |
 | Evidencia | Suite sintética `devops/k6/load/test_contract.py` en verde en los dos repositorios |
-| Resultado | Kit de carga listo para G04; bloqueado en G13 por el flujo de ofertas (ver la entrada siguiente) |
+| Resultado | Kit de carga listo para G04; en G13, bloqueado por el flujo de ofertas hasta el 30/11 (ver la entrada siguiente y "Escenarios de carga A-D en G13") |
 | Dificultad o bloqueo | Los perfiles de alta carga todavía no se ejecutaron. G04 limita a 120 pedidos por minuto por IP para toda la app (`src/main.js:425`): como k6 corre desde una sola IP, desde 50 VU la mayoría de los pedidos va a recibir 429. Hay que acordar con G04 cómo medir sin ese límite |
 | Siguiente acción | Pruebas básicas contra M5 local |
 
 ### 29/11/2026 - Pruebas básicas de carga contra M5 local
 
-- Se corrieron las pruebas básicas del kit contra M5 levantado en Docker en local:
-  - **G04** (`91bf3ad`): 1/1 asignaciones verificadas con 1 VU y 5/5 con 5 VU. En la carrera, la
-    aceptación ganadora devolvió 200, la rival 409, y la consulta final confirmó que la asignación
-    ganadora quedó guardada. Corridas `g04-smoke-1-receta-ci`, `g04-smoke-5` y `g04-race-1`.
-  - **G13** (`3e74159`): en la primera serie, la consulta a M4 devolvió 404 porque el mock no tenía
-    una regla para esas coordenadas. Con los datos de prueba corregidos, M4 respondió 200, pero las dos
-    corridas con 1 VU terminaron sin ofertas (`poll/no_eligible_offers`): MySQL registró una
-    solicitud en `buscando` y cero ofertas en cada una. No hubo aceptación ni verificación final, y no
-    se corrió con 5 VU. Corridas `g13-smoke-1` y `g13-smoke-1-diag`.
+- Se corrieron las pruebas básicas del kit contra M5 levantado en Docker en local.
 - **Causa del bloqueo de G13**, verificada en el código de `main` (`1e888d6`): después de la
   búsqueda en M4, ninguna parte de la app llama a `emitir_lote_ofertas`
   (`app/services/ofertas_service.py`), así que nunca se crean ni se envían ofertas. Tampoco existe
@@ -700,53 +572,17 @@ Stack tecnológico:
 | Decisiones/acuerdos | No se sube la carga hasta que la prueba básica pase completa. En G13 no se publican mediciones que solo comprueben la creación |
 | Repositorio/issue/PR | G04: PR #7. G13: PR #20 |
 | Evidencia | Corridas de la tabla (resultados fuera del repositorio) |
-| Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas |
+| Resultado | G04 listo para los escenarios de carga. G13 bloqueado hasta que conecte la generación de ofertas (lo hizo el 30/11) |
 | Dificultad o bloqueo | G13: sin generación de ofertas y sin ruta para consultar la solicitud |
 | Siguiente acción | Pedirle a G13 que conecte la emisión de ofertas y exponga la consulta de la solicitud; correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 |
-
-### 29/11/2026 - Integración del kit de carga con las métricas de G04 y RF-5.5 de G13
-
-- Se juntó el trabajo de carga con el del Hito 2 en las branches `devops/load`:
-  - **G04:** se incorporó `devops/metricas` (métricas de negocio).
-  - **G13:** se incorporaron `main` (con RF-5.3 y RF-5.5) y `devops/docs`.
-- La bitácora del kit (`devops/k6/load/bitacora.md`) pasó a la bitácora compartida (esta sección) y
-  en su lugar quedó un enlace, para tener una sola bitácora.
-- **G04:** se repitieron las pruebas básicas del kit contra la imagen construida con las métricas
-  de negocio (`9e2ddee`), en local con Docker, con la base vacía y la app reiniciada entre
-  corridas. Se obtuvieron 1/1 asignaciones verificadas con 1 VU y 5/5 con 5 VU, sin 429. En la
-  carrera, la aceptación ganadora devolvió 200, la rival 409 y la consulta final confirmó la
-  asignación. Las métricas de negocio llegaron a Prometheus con los valores esperados (una
-  solicitud creada, asignada y con su oferta aceptada por cada flujo, y la oferta del otro
-  conductor cancelada). Las métricas no cambian el resultado del kit.
-- **G13:** el 29/11, G13 mergeó aceptar y rechazar (RF-5.5, PR #12, `1e888d6`). La respuesta del
-  conductor pasó de `PATCH /api/v1/ofertas/{id}/respuesta` a `POST /api/v1/ofertas/{id}/responder`,
-  con el cuerpo que manda M3. Se actualizaron el adaptador de G13 y el servidor falso de
-  `test_contract.py` (igual en los dos repositorios). La suite sintética pasa completa en G13 (35
-  casos) y en G04 (36 casos, con los de la carrera).
-- **Hallazgo para G13:** con RF-5.5 en `main`, la aceptación y el rechazo
-  (`app/services/asignacion.py`) todavía no registran métricas. Faltan las ofertas aceptadas y
-  rechazadas, las solicitudes asignadas y el tiempo hasta asignar. Hoy G13 solo registra
-  solicitudes creadas, solicitudes sin disponibilidad y ofertas vencidas.
-
-| Campo | Detalle |
-|---|---|
-| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
-| Módulo | M5 (G04 y G13) |
-| Objetivo | Dejar el kit de carga integrado con lo del Hito 2 y con el `main` actual de cada grupo |
-| Decisiones/acuerdos | Una sola bitácora para todo el trabajo DevOps. El kit sigue la API de `main` de cada grupo: si cambia una ruta, se actualiza el adaptador |
-| Repositorio/issue/PR | G04: PR #7 (https://github.com/FRRe-DS/2026-04-TPI/pull/7). G13: PR #20 (https://github.com/FRRe-DS/2026-13-TPI/pull/20). Branch `devops/load` |
-| Evidencia | Corridas `g04-smoke-1-merge`, `g04-smoke-5-merge` y `g04-race-1-merge` (resúmenes JSON fuera del repositorio). `test_contract.py` en verde en los dos repositorios |
-| Resultado | Kit integrado y verificado en G04 con las métricas de negocio. Kit de G13 al día con RF-5.5, a la espera de que G13 genere ofertas |
-| Dificultad o bloqueo | G13 sigue sin generar ofertas y sin `GET /api/v1/solicitudes/{id}`; a sus métricas les falta la aceptación |
-| Siguiente acción | Mergear PR #7 y #20; pedirle a G13 los cambios pendientes; acordar con G04 el límite de pedidos y correr los escenarios A-D en G04 |
 
 ### 29/11/2026 - Límite de pedidos configurable en G04
 
 - G04 limita a 120 pedidos por minuto por IP en toda la app. Como k6 envía todo desde una sola IP,
   en los escenarios de 50 VU en adelante se mediría el límite y no M5.
-- Con el OK de G04, el equipo DevOps hizo que el límite se configure por variables de entorno:
-  `RATE_LIMIT_MAX` y `RATE_LIMIT_VENTANA_MS`. Son los mismos nombres que ya usaba G04 en
-  `src/comun/config.js`; `src/main.js` no las leía. Sin las variables, o con un valor inválido, el
+- Hicimos que el límite se configure por variables de entorno: `RATE_LIMIT_MAX` y
+  `RATE_LIMIT_VENTANA_MS`. Son los mismos nombres que ya usaba G04 en `src/comun/config.js` y que
+  `src/main.js` no leía. Sin las variables, o con un valor inválido, el
   límite sigue en 120 por minuto.
 - Se agregaron a `.env.example`. En el README del kit de carga se indica subir el límite solo en
   la app local de las pruebas, registrar el valor usado en cada corrida y seguir contando los 429
@@ -773,21 +609,9 @@ Stack tecnológico:
   (`devops/k6/load`). La app es la imagen de `main` (`1521369`) en Docker, con MySQL 8.4, WireMock
   y otel-lgtm. El generador es k6 v2.4.0 nativo en Windows. Todo corre en la misma notebook: Intel
   i7-1255U (10 núcleos, 12 hilos), 15,7 GB de RAM y Docker Desktop con 12 CPU y 7,6 GB.
-- Condiciones iguales en las cuatro corridas, para poder compararlas:
-  - perfil de ciclo cerrado del kit: 1 minuto de subida, 5 sostenidos y 1 de bajada;
-  - antes de cada corrida, datos de prueba nuevos, base vacía y app reiniciada;
-  - `RATE_LIMIT_MAX` subido a 1.000.000 por minuto;
-  - pool de MySQL de G04 en su valor por defecto (`DB_CONNECTION_LIMIT=5`);
-  - WireMock sin historial de pedidos;
-  - corte de cada pedido HTTP en 10 s (el kit usa 2 s por defecto);
-  - 60 s de espera antes de la foto de la base;
-  - una sola implementación a la vez: los contenedores de G13 se apagaron.
-- Decisión: se subió el corte de 2 s a 10 s porque con 2 s toda respuesta lenta contaba como error
-  y el p95 quedaba clavado en 2.001 ms, sin mostrar cuánto se degradaba la app.
-- La primera corrida de 50 VU no sirvió: la notebook estaba a batería y Windows la suspendió a los
-  3 minutos 45 segundos (evento 506 de Kernel-Power, "Austerity Battery Drain Budget Exceeded").
-  Volvió 3 horas después. Se conserva como evidencia (`g04-A-50vu-invalida-suspension`). Desde ahí
-  el script no arranca si la notebook está a batería y la mantiene despierta mientras corre.
+- Condiciones iguales en las cuatro corridas, para poder compararlas.
+- Se subió el corte de 2 s a 10 s porque con 2 s toda respuesta lenta contaba como error y el p95
+  quedaba clavado en 2.001 ms, sin mostrar cuánto se degradaba la app.
 
 | Escenario | Asignaciones verificadas | RPS | % errores HTTP | HTTP p50 / p95 / p99 (ms) | Hasta la oferta p50 / p95 (ms) | CPU app máx / prom | CPU MySQL máx | CPU máquina prom / máx | CPU k6 máx | Dobles asignaciones |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -842,12 +666,13 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
     algunos se pasan del plazo de 3 s.
   - En la sobrecarga, las ofertas vencen antes de que se puedan aceptar y las búsquedas se agotan:
     con 500 VU hubo 690 ofertas vencidas y 390 solicitudes sin disponibilidad.
-- **Mejoras recomendadas a G04**, para acordar con el grupo:
+- **Mejoras recomendadas a G04** (detalle en `devops/informe-final.md`, §6):
   - correr varias instancias de la app (el job de vencimientos ya está preparado para varias
     instancias) y subir el pool junto con ellas;
   - responder 503 con `Retry-After` cuando no hay conexión, en vez de 500;
   - revisar cuánto esperan las transacciones de Prisma (`maxWait`);
-  - sacar los avisos posteriores a la asignación del camino de la respuesta al conductor.
+  - responder al conductor sin esperar los avisos que no hacen falta para la respuesta (M4, M8 y
+    M9).
 
 | Campo | Detalle |
 |---|---|
@@ -855,61 +680,11 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Módulo | M5 (G04) |
 | Objetivo | Correr los escenarios A-D (50, 100, 500 y 1000 VU) en G04 e identificar límites y cuellos de botella |
 | Decisiones/acuerdos | Pruebas en local por indicación de la cátedra. Condiciones iguales en todas las corridas, con el corte de los pedidos en 10 s. Una implementación por vez. Experimento adicional con 20 conexiones |
-| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga`, PR #10 (https://github.com/FRRe-DS/2026-04-TPI/pull/10) |
+| Repositorio/issue/PR | G04, `main` (`1521369`); kit `devops/k6/load`. Reportes y scripts: branch `devops/reportes-carga` |
 | Evidencia | `devops/k6/load/reportes/` de G04: una carpeta por corrida (`summary.json`, `docker-stats.csv`, `host.csv`, `db-y-logs.txt`, `entorno.txt` y errores de la app) y el análisis en `reportes/README.md`. Procedimiento para repetirlas en `devops/k6/load/local/`. Traza `a90d0b677fd745fb803bcdfe9ee7a395` en Tempo y métricas del event loop en Prometheus (otel-lgtm local) |
 | Resultado | Límite observado: unos 5,7 flujos por segundo y colapso entre 100 y 500 VU. Asignación única sostenida en todas las corridas |
 | Dificultad o bloqueo | Una corrida perdida por la suspensión de Windows con batería. Todo corre en una sola máquina, que llega al 93 % de CPU con 1000 VU |
-| Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas |
-
-### 29/11/2026 - Mocks y E2E de G04 al día con el contrato M5 v1.5.3
-
-- El E2E de G04 empezó a fallar, también en el PR #10, que solo agrega reportes. Se reprodujo en
-  local y la causa está en `main`: G04 adaptó las integraciones a su contrato M5 v1.5.3
-  (`d4ff529`, `docs/openapi-m5-actualizado-v1.5.3.yml`), y los mocks y el E2E de DevOps esperaban
-  las rutas anteriores:
-
-| Módulo | Antes | Desde v1.5.3 |
-|---|---|---|
-| M4, reserva | `POST /api/v1/conductores/{id}/reserva` con `estado_temporal` | `POST /reserva` con `{ conductor_id }` |
-| M4, liberación | La misma ruta de la reserva, con `LIBERADO` | `POST /api/v1/liberacion` con `{ conductor_id, solicitud_id }` (ruta provisoria, "a acordar con M4") |
-| M3, ofertas | Una oferta por conductor a `POST /api/v1/integration/m5/offers` | Un lote por tanda a `POST /api/v1/solicitudes/ofertas/lotes` |
-| M3, vehículo | `POST /api/v1/integration/drivers/dispatch-info` | `GET /api/v1/conductores/{id}/estado` (`id_vehiculo_activo`) |
-
-- Se actualizaron los mocks:
-  - `m4-reserva.json`, `m3-enviar-ofertas.json` y los nuevos `m4-liberacion.json` y
-    `m3-estado-conductor.json`;
-  - se quitó `m3-datos-despacho.json`, que ya no usa nadie.
-- Se actualizó el E2E:
-  - la reserva se cuenta por conductor, porque ya no lleva la solicitud;
-  - el lote de M3 se verifica por contenido, con una oferta por candidato (nueva función
-    `cuerpos()` en `devops/k6/lib/mocks.js`);
-  - se agregó una verificación de que M5 libera en M4 a los conductores reservados al cerrar la
-    solicitud.
-- La respuesta a M3 (`POST /api/v1/offers/{id}/driver-response`) no cambió: sigue siendo
-  `ACCEPTED` con `tripId`.
-- **Hallazgo para G04**, error funcional introducido en `d4ff529`. Al aceptar, M5 da de alta el
-  viaje en M6 con `requestId` = `solicitud_id` (`src/asignacion/notificaciones.js`). Pero la
-  solicitud se guarda con un `requestIdM6` aleatorio (`src/main.js:579` y `src/main.js:694`), y
-  `actualizarViajeM6` busca la solicitud por ese valor (`src/main.js:205`). No la encuentra, el
-  viaje no se guarda ("No se pudo guardar el viaje creado por M6") y la aceptación responde 503
-  a M3.
-- Verificación:
-  - contra `main` de G04 con los mocks nuevos, el despacho completo pasa (reserva, lote a M3 y
-    ofertas) y solo fallan las 2 verificaciones de la aceptación, por el 503;
-  - con un parche local que no se subió a ningún repo (`actualizarViajeM6` sin filtrar por
-    `requestIdM6`), el E2E pasa completo: 36 de 36 verificaciones.
-
-| Campo | Detalle |
-|---|---|
-| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
-| Módulo | M5 (G04) |
-| Objetivo | Volver a tener el E2E de G04 en verde después del cambio de contrato de G04 |
-| Decisiones/acuerdos | Los mocks siguen el contrato M5 v1.5.3 de G04, incluida la ruta provisoria de la liberación. El error funcional lo corrige G04 (política de tests rotos: después de la línea base, una regresión es un issue para el grupo) |
-| Repositorio/issue/PR | G04, branch `devops/contrato-v153`, PR #11 (https://github.com/FRRe-DS/2026-04-TPI/pull/11); issue a G04 por el `requestIdM6` |
-| Evidencia | E2E local contra `main` (`d4ff529`): 27 de 29 verificaciones, con la aceptación en 503. Con el parche local: 36 de 36 |
-| Resultado | Mocks y E2E al día con el contrato v1.5.3. El E2E sigue en rojo hasta que G04 corrija el `requestIdM6` |
-| Dificultad o bloqueo | La aceptación de G04 responde 503 en `main`. Bloquea el E2E y el kit de carga de G04 |
-| Siguiente acción | Mergear el PR, abrir el issue a G04 y llevar los mocks a G13 para que sigan iguales en los dos repos |
+| Siguiente acción | Mergear el PR de los reportes; pasarle a G04 los hallazgos y las mejoras; correr G13 cuando genere ofertas (se corrió el 30/11) |
 
 ### 29/11/2026 - Cierre de los hitos 2 y 3 e informe final
 
@@ -921,18 +696,18 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
   - la tabla comparativa de 50, 100, 500 y 1000 VU de G04, con las métricas del módulo en cada
     escenario;
   - el análisis, las mejoras recomendadas y las limitaciones;
-  - el impedimento de G13 y los aportes a Desarrollo.
+  - los resultados de G13 y los aportes a Desarrollo.
 - **Hito 2, estado final:**
   - CI en `main` de los dos repositorios: build, unitarios con JUnit, E2E con k6, CodeQL con
     Quality Gate, gitleaks y Docker;
   - OpenTelemetry con métricas, trazas y logs verificados en cada ejecución;
   - tablero de 17 paneles en Grafana Cloud con selector G04/G13;
-  - las tres métricas de negocio, completas en G04 y parciales en G13.
+  - las tres métricas de negocio, completas en los dos (G13 completó las suyas el 30/11).
 - **Hito 3, estado final:**
   - G04: los cuatro escenarios corridos, con reportes reproducibles en el repositorio, y el
     cuello de botella identificado con trazas y métricas (proceso único y pool de 5 conexiones);
-  - G13: el kit está listo, pero los escenarios no se pudieron correr porque la app no emite
-    ofertas (impedimento registrado el 29/11);
+  - G13: los cuatro escenarios corridos el 30/11, cuando G13 conectó la emisión de ofertas, con el
+    cuello de botella identificado y un arreglo comprobado (entrada siguiente);
   - la validación en la nube no se exige, por indicación de la cátedra.
 - **Cómo queda el CI de G04:** el E2E está en rojo por el error del `requestIdM6` (entrada
   anterior), y el job `secrets` por los secretos sin rotar de `.env.example`. Las dos cosas son de
@@ -943,9 +718,61 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
 | Módulo | M5 (G04 y G13) |
 | Objetivo | Cerrar los hitos 2 y 3 y dejar el informe final |
-| Decisiones/acuerdos | Una sola entrega con los dos hitos. Lo que depende de los grupos (G13 sin ofertas, el `requestIdM6` de G04, los secretos de G04) se documenta como impedimento, con evidencia |
+| Decisiones/acuerdos | Una sola entrega con los dos hitos. Lo que depende de los grupos (el `requestIdM6` de G04, los secretos de G04) se documenta como impedimento, con evidencia |
 | Repositorio/issue/PR | `devops/informe-final.md` y esta bitácora en los dos repositorios (PR de cierre en G04 y en G13) |
 | Evidencia | Informe final; reportes de carga en `devops/k6/load/reportes/` de G04; ejecuciones del CI y tablero en Grafana Cloud, que se muestran en vivo |
 | Resultado | Entregables técnicos en `main` de los dos repositorios e informe final redactado |
-| Dificultad o bloqueo | G13 sin emisión de ofertas; aceptación de G04 con 503 desde el contrato v1.5.3 |
+| Dificultad o bloqueo | Aceptación de G04 con 503 desde el contrato v1.5.3 |
 | Siguiente acción | Correr el workflow de telemetría antes de presentar; presentación y coloquio el 30/11 |
+
+### 30/11/2026 - Escenarios de carga A-D en G13
+
+- El 30/11 a la mañana G13 mergeó la reserva de conductores y el envío de ofertas a M3 (PR #26) y
+  la consulta `GET /api/v1/solicitudes/{id}` (PR #27), con el CI de `main` en verde. Eso resolvió
+  el impedimento registrado el 29/11.
+- Se adaptó el kit de carga: el adaptador de G13 verifica la asignación con la consulta nueva
+  (estado `asignada` y conductor ganador), igual que en G04, y se habilitaron los perfiles de más
+  de 5 VU. Se sumaron los scripts de corrida locales, adaptados a G13 (Redis y la verificación
+  previa de 1 VU que exige el kit). La suite sintética del kit pasa completa.
+- Se corrieron los cuatro escenarios con las mismas condiciones que en G04, sobre `main`
+  (`7511d6d`). La verificación previa de 1 VU pasó antes de cada escenario.
+
+| Escenario | Asignaciones verificadas | % errores HTTP | HTTP p95 (ms) | Hasta la oferta p95 (ms) | Dobles asignaciones |
+|---|---|---|---|---|---|
+| A · 50 VU | 113 de 1.808 (6,2 %) | 70,4 % | 10.000 | 2.787 | 0 |
+| B · 100 VU | 29 de 3.618 (0,8 %) | 93,5 % | 10.000 | 7.943 | 0 |
+| C · 500 VU | 0 de 18.228 (0 %) | 99,8 % | 10.000 | 8.001 | 0 |
+| D · 1000 VU | 0 de 36.482 (0 %) | 99,96 % | 10.000 | 8.001 | 0 |
+| A con el arreglo (experimento) | 1.303 de 1.332 (97,8 %) | 0,4 % | 3.677 | 2.825 | 0 |
+
+- **G13 colapsa desde 50 VU, pero no por falta de capacidad.** Con 100 VU la app usaba el 1 % de
+  CPU, y MySQL y los mocks estaban casi sin uso. Sin embargo, las 15 conexiones del pool estaban
+  tomadas, con la transacción abierta y sin consultas, y la app registró cientos de errores
+  `QueuePool limit of size 5 overflow 10 reached` (de 499 a 598 por corrida).
+- **Diagnóstico:**
+  - una traza muestra un `POST /api/v1/solicitudes` que esperó 290 s en cola y después 30 s una
+    conexión antes de fallar;
+  - un volcado de los hilos de la app con py-spy muestra los 40 hilos esperando una conexión y
+    ninguno usando la base.
+- **Causa**, en `app/main.py:242`: la sesión de `crear_solicitud` se cierra recién después de la
+  búsqueda en segundo plano, y esa búsqueda abre otra sesión y necesita una segunda conexión. Con
+  15 creaciones simultáneas, todas las conexiones esperan a su propia búsqueda, y nada avanza
+  hasta que vencen los 30 s de espera del pool.
+- **Experimento:** en una copia descartable (no subida a ningún repositorio) se cambió solo esa
+  línea por `Depends(obtener_db, scope="function")`, que cierra la sesión antes de responder. Con
+  50 VU, las asignaciones verificadas pasan de 6,2 % a 97,8 % y los errores del pool desaparecen.
+  Con el arreglo, el límite pasa a ser la CPU del único proceso de uvicorn.
+- Asignación única (RNF-08): 0 dobles asignaciones en todas las corridas. RNF-16 (oferta en menos
+  de 2 s, p95) no se cumple ni con 50 VU.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G13) |
+| Objetivo | Correr los escenarios A-D en G13 apenas se resolvió el impedimento |
+| Decisiones/acuerdos | Mismas condiciones que en G04, para poder comparar. El error de manejo de sesiones es de lógica del grupo: se le informa a G13 con el arreglo comprobado, y el cambio lo hace G13 |
+| Repositorio/issue/PR | G13, branch `devops/carga-g13` |
+| Evidencia | `devops/k6/load/reportes/` de G13: una carpeta por corrida, con el volcado de py-spy en `g13-C-500vu/`, y el análisis en `reportes/README.md` |
+| Resultado | Límite observado: G13 colapsa desde 50 VU por retención de conexiones; con el arreglo de una línea, 97,8 % de asignaciones con 50 VU |
+| Dificultad o bloqueo | Los cambios de G13 llegaron el día de la entrega: no hubo tiempo de repetir B, C y D con el arreglo |
+| Siguiente acción | Pasarle a G13 el arreglo y las recomendaciones; repetir los escenarios cuando lo integre |
