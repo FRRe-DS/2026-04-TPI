@@ -201,14 +201,7 @@ asignaciones y colapsa con 500 por saturación real (un proceso de Node y 5 cone
 ya con 50 VU por un error de manejo de sesiones que se corrige con una línea. Con el arreglo, G13
 completa 1.303 flujos en el escenario A, contra 2.265 de G04.
 
-**Recomendaciones para G13:**
-1. Cerrar la sesión antes de responder en `crear_solicitud` (`Depends(obtener_db,
-   scope="function")`, `app/main.py:242`). Es lo que destraba todo lo demás.
-2. Correr varios procesos de uvicorn (`--workers`) o varias instancias, con el pool en
-   proporción: con el arreglo, la CPU de un solo proceso es el siguiente límite.
-3. Bajar el `pool_timeout` (hoy 30 s) y responder 503 cuando no hay conexión libre.
-4. No consultar el JWKS de M1 en cada pedido: `validar_token` crea un `PyJWKClient` nuevo cada
-   vez, aunque ya existe `_get_jwks_client` con caché.
+Las mejoras que surgen de estos resultados están en el §7.
 
 ## 5. Aportes a Desarrollo
 
@@ -283,3 +276,39 @@ falta para que M5 soporte más carga. Todas salen de lo que mostraron el CI y la
 8. **Un test inestable.** `tests/comun/clienteHttp.test.js:71` mide un tiempo de espera y a veces
    falla cuando la suite corre en paralelo. Conviene darle más margen, para que un rojo en el CI
    siempre signifique un error real.
+
+## 7. Recomendaciones para G13
+
+Están ordenadas por prioridad. La primera es la que más pesa: sin ella, la app se traba con pocos
+usuarios simultáneos. Las demás hacen falta para que M5 soporte más carga o para cerrar un hueco
+de seguridad. Todas salen de lo que mostraron las pruebas de carga y la revisión del código.
+
+**Para corregir ya**
+
+1. **La app se traba desde 50 usuarios simultáneos.** Al crear una solicitud, la conexión a la
+   base queda tomada hasta que termina la búsqueda de conductores en segundo plano, y esa búsqueda
+   necesita otra conexión. Con 15 solicitudes creadas a la vez, todas las conexiones quedan
+   esperando y nada avanza durante 30 s. Por eso, con 50 usuarios solo el 6 % de los viajes llega
+   a asignarse. *Qué hacer:* en `crear_solicitud` (`app/main.py:242`), usar
+   `Depends(obtener_db, scope="function")`, que cierra la sesión antes de responder. Es un cambio
+   de una línea: lo probamos en una copia y con 50 usuarios el 98 % de los viajes se asignó.
+2. **Cualquiera puede ver las ofertas de una solicitud.** En `GET /api/v1/solicitudes/{id}/ofertas`
+   la validación del token está comentada (`app/routers/oferta.py:32`). *Qué hacer:* volver a
+   pedir el token y verificar que quien consulta sea el cliente de la solicitud, M3 o un operador.
+
+**Para soportar más carga**
+
+3. **Más de un proceso de la app.** Con el arreglo del punto 1, el siguiente límite es la CPU del
+   único proceso de uvicorn. *Qué hacer:* correr varios procesos (`uvicorn --workers`) o varias
+   copias de la app detrás de un balanceador, y ajustar el pool de conexiones en proporción.
+4. **No esperar 30 s por una conexión.** Hoy, si no hay conexión libre, el pedido espera hasta
+   30 s (el valor por defecto de SQLAlchemy) y después responde 500. Para entonces, el cliente ya
+   abandonó. *Qué hacer:* bajar esa espera (`pool_timeout` en `create_engine`, `app/database.py:19`)
+   y responder 503 con `Retry-After`, así M3 y el frontend saben que pueden reintentar.
+5. **No pedirle las claves a M1 en cada pedido.** `validar_token` crea un cliente de JWKS nuevo
+   cada vez (`app/auth.py:34`), así que cada pedido hace una llamada extra a Keycloak. *Qué hacer:*
+   usar `_get_jwks_client`, que ya existe en el mismo archivo y guarda las claves en caché.
+6. **No vencer ofertas en cada consulta.** Cada vez que alguien consulta las ofertas de una
+   solicitud, la app revisa y actualiza todas las ofertas vencidas (`app/routers/oferta.py:52`).
+   Con muchos clientes consultando, eso es una escritura en la base por cada lectura. *Qué hacer:*
+   dejar el vencimiento solo en una tarea periódica, como la que ya usan para las notificaciones.
