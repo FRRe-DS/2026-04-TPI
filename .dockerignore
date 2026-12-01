@@ -4,7 +4,8 @@
 node_modules
 **/node_modules
 **/.env
-front
+.env.*
+**/.env.*
 docs
 devops
 !devops/otel/telemetria.cjs

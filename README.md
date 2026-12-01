@@ -51,6 +51,36 @@ del contrato se publican con el prefijo `/api/v1` (por ejemplo,
 rutas que los contratos externos aún no fijan deben completarse antes de iniciar
 el servidor.
 
+## Iniciar con Docker Compose
+
+El Compose local levanta MySQL, aplica el esquema Prisma con `db:push`, y arranca
+el backend y el frontend en contenedores separados. Reutiliza el `Dockerfile`
+del backend sin modificarlo; `Dockerfile.db-init` es una imagen auxiliar de una
+sola ejecución para preparar la base.
+
+1. Copiá `.env.compose.example` a `.env`.
+2. Configurá `KEYCLOAK_URL`, `KEYCLOAK_REALM` y `KEYCLOAK_CLIENT_ID` con los
+   datos de la instancia externa. La URL debe ser accesible desde el navegador
+   y desde los contenedores.
+3. Configurá `M2_URL`, `M3_URL`, `M4_URL`, `M6_URL` y `M9_URL`. Los valores de
+   ejemplo permiten validar el arranque, pero las operaciones de solicitud
+   necesitan que los servicios externos correspondientes estén disponibles.
+4. Ejecutá `docker compose up --build`.
+
+La interfaz queda en `http://localhost:3005` y la API en
+`http://localhost:3001`. Para comprobar el backend y su conexión con MySQL:
+
+```sh
+curl http://localhost:3001/health
+curl http://localhost:3001/health/ready
+```
+
+La segunda comprobación requiere que el esquema se haya aplicado. El flujo de
+login necesita un Keycloak real y las operaciones de negocio necesitan sus
+dependencias externas; la plantilla incluye URLs de ejemplo que deben
+reemplazarse. Los valores de contraseña y token de la plantilla son solo para
+desarrollo local.
+
 ## Iniciar el backend integrado
 
 1. Instalá las dependencias desde la raíz con `npm install`.
