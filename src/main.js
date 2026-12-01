@@ -27,11 +27,13 @@ const { procesarCancelacionSolicitud } = require("./asignacion/procesarCancelaci
 const { procesarCancelacionM6 } = require("./integraciones/m6Cancelaciones");
 const { iniciarConsumidorM6 } = require("./integraciones/m6Consumer");
 const { crearOutboxM8 } = require("./integraciones/m8Outbox");
+const { crearOutboxM9 } = require("./integraciones/m9Outbox");
 const { iniciarJobViajesPendientes } = require("./integraciones/jobViajesPendientes");
 const { crearRouterRespuesta } = require("./respuesta/rutas");
 const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutasConsulta");
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
+const { crearClienteRedis, crearCacheOfertas, crearBloqueoDespacho } = require("./comun/redis");
 const { EstadoBusqueda, EstadoSolicitud, TipoEvento } = require("./comun/estados");
 const { validar } = require("./comun/validacion");
 const {
@@ -344,7 +346,10 @@ function crearPersistencia(prisma) {
 
 // Prepara clientes HTTP, rutas y dependencias que usa el flujo de despacho.
 // M2 valida clientes; M3, M4 y M6 participan del despacho; M7 calcula tarifas cuando se solicita.
-function crearDependencias(prisma) {
+function crearDependencias(prisma, { redis } = {}) {
+  const clienteRedis = redis !== undefined
+    ? redis
+    : (process.env.REDIS_URL ? crearClienteRedis({ url: process.env.REDIS_URL, logger }) : null);
   const m2 = process.env.M2_URL
     ? crearClienteHttp({ baseUrl: process.env.M2_URL, tokenPorDefecto: obtenerTokenM2, timeoutMs: 3000, reintentos: 2, logger })
     : null;
@@ -356,6 +361,14 @@ function crearDependencias(prisma) {
     ? crearClienteHttp({ baseUrl: process.env.M7_URL, tokenPorDefecto: process.env.M7_TOKEN, timeoutMs: 3000, reintentos: 2, logger })
     : null;
   const m9 = crearClienteHttp({ baseUrl: process.env.M9_URL || "http://localhost:8089", timeoutMs: 3000, reintentos: 2, logger });
+  const m9Outbox = prisma?.notificacionM9
+    ? crearOutboxM9({
+      prisma,
+      clienteM9: crearClienteHttp({ baseUrl: process.env.M9_URL || "http://localhost:8089", timeoutMs: 3000, reintentos: 0, logger }),
+      obtenerToken: obtenerTokenServicio,
+      logger,
+    })
+    : null;
   const m8Outbox = process.env.M8_URL
     ? crearOutboxM8({
       prisma,
@@ -376,6 +389,11 @@ function crearDependencias(prisma) {
   const notificarResultadoReserva = async ({ solicitudId, resultado, fecha }) => {
     const viaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId);
     if (!viaje?.reservaId) return { omitido: true };
+    if (m9Outbox) {
+      const encolado = await m9Outbox.encolarResultado({ solicitudId, reservaId: viaje.reservaId, resultado, fecha });
+      void m9Outbox.ciclo().catch((err) => logger.warn({ err, solicitudId }, "se reintentará el aviso a M9 en segundo plano"));
+      return { encolado: true, ...encolado };
+    }
     const token = await obtenerTokenServicio();
     const claveIdempotencia = crypto.createHash("sha256")
       .update(`${viaje.reservaId}:${solicitudId}:${resultado}`)
@@ -455,8 +473,11 @@ function crearDependencias(prisma) {
     informarHitoM8,
     notificarResultadoReserva,
     outboxM8: m8Outbox,
+    outboxM9: m9Outbox,
     buscador,
-    cacheOfertas: { eliminar: async () => {} },
+    cacheOfertas: crearCacheOfertas({ redis: clienteRedis, logger }),
+    bloqueoDespacho: crearBloqueoDespacho({ redis: clienteRedis, logger }),
+    redis: clienteRedis,
     logger,
     timeoutAvisosMs: 3000,
     despacho: {
@@ -487,12 +508,16 @@ function crearDependencias(prisma) {
     if (!Number.isFinite(distancia) || !Number.isFinite(eta)) {
       throw Object.assign(new Error("M4 devolvió una estimación incompleta."), { status: 502 });
     }
+    const duracionMin = Math.ceil(eta);
+    const claveIdempotencia = crypto.createHash("sha256")
+      .update(`${tipoVehiculo}:${distancia}:${duracionMin}`)
+      .digest("hex");
     const tarifa = await m7.post(process.env.M7_RUTA_ESTIMACION || "/api/v1/tarifas/estimaciones", {
       tipo_vehiculo: tipoVehiculo === "MOTO" ? "moto" : "auto",
       distancia_km: distancia,
-      duracion_estimada_min: Math.ceil(eta),
-    });
-    return { ...tarifa, distancia_estimada_km: distancia, duracion_estimada_min: Math.ceil(eta) };
+      duracion_estimada_min: duracionMin,
+    }, { claveIdempotencia });
+    return { ...tarifa, distancia_estimada_km: distancia, duracion_estimada_min: duracionMin };
   };
   // Consulta a M2 y solo permite crear solicitudes si la cuenta está activa.
   const validarCliente = async (clienteId) => {
@@ -554,19 +579,20 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     };
     next();
   });
-  const despachosEnCurso = new Set();
-  app.locals.despacharSolicitud = (solicitud, requestLogger = logger) => {
-    if (despachosEnCurso.has(solicitud.solicitudId)) return Promise.resolve({ resultado: "ya_en_curso" });
-    despachosEnCurso.add(solicitud.solicitudId);
-    if (typeof deps.solicitudes?.iniciarBusqueda === "function") {
-      return deps.solicitudes.iniciarBusqueda(solicitud.solicitudId)
-        .then(() => iniciarDespacho({ solicitud }, deps))
-        .catch((error) => requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará"))
-        .finally(() => despachosEnCurso.delete(solicitud.solicitudId));
+  const bloqueoDespacho = deps.bloqueoDespacho || crearBloqueoDespacho({ logger });
+  app.locals.despacharSolicitud = async (solicitud, requestLogger = logger) => {
+    const tokenLock = await bloqueoDespacho.adquirir(solicitud.solicitudId);
+    if (!tokenLock) return { resultado: "ya_en_curso" };
+    try {
+      if (typeof deps.solicitudes?.iniciarBusqueda === "function") {
+        await deps.solicitudes.iniciarBusqueda(solicitud.solicitudId);
+      }
+      return await iniciarDespacho({ solicitud }, deps);
+    } catch (error) {
+      requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará");
+    } finally {
+      await bloqueoDespacho.liberar(solicitud.solicitudId, tokenLock);
     }
-    return iniciarDespacho({ solicitud }, deps)
-      .catch((error) => requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará"))
-      .finally(() => despachosEnCurso.delete(solicitud.solicitudId));
   };
 
   // El BFF usa un secreto privado; los consumidores del contrato usan JWT Bearer.
@@ -967,6 +993,7 @@ async function iniciarServidor() {
     }).iniciar(),
   ];
   const trabajoM8 = deps.outboxM8?.iniciar();
+  const trabajoM9 = deps.outboxM9?.iniciar();
   if (!process.env.M8_URL) logger.warn("M8_URL no está configurada; los eventos de viaje no se enviarán a M8");
   const consumidorM6 = process.env.M6_RABBITMQ_URL
     ? iniciarConsumidorM6({
@@ -1012,7 +1039,9 @@ async function iniciarServidor() {
     clearInterval(recuperarDespachos);
     trabajos.forEach((trabajo) => trabajo.detener());
     trabajoM8?.detener();
+    trabajoM9?.detener();
     await consumidorM6?.detener();
+    await deps.redis?.cerrar();
     await new Promise((resolve) => server.close(resolve));
     await prisma.$disconnect();
   };

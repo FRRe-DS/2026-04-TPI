@@ -178,4 +178,22 @@ describe("outbox de hitos de la solicitud a M8 (contrato v1.5.3)", () => {
     assert.match(prisma.eventosHistorial[0].detalle, /M8/);
     assert.match(prisma.eventosHistorial[0].detalle, /no reintentable/);
   });
+
+  test("R-05: mantiene POST /api/v1/eventos por defecto (v1.5.3) y admite publicador alternativo conservando eventoId", async () => {
+    const prisma = crearPrismaFalso();
+    const publicados = [];
+    const outbox = crearOutboxM8({
+      prisma,
+      publicarEvento: async ({ eventoId, cuerpo, tipo }) => {
+        publicados.push({ eventoId, cuerpo, tipo });
+      },
+      reloj: () => new Date("2026-11-26T12:00:00.000Z"),
+    });
+    await outbox.encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s-cola", datosViaje });
+    const resumen = await outbox.ciclo();
+    assert.deepEqual(resumen, { enviadas: 1, reintentadas: 0, fallidas: 0 });
+    assert.equal(publicados.length, 1);
+    assert.equal(publicados[0].tipo, "VIAJE_SOLICITADO");
+    assert.equal(publicados[0].eventoId, publicados[0].cuerpo.eventoId);
+  });
 });

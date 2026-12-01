@@ -8,10 +8,21 @@ const TIPOS_HITO = Object.freeze(["VIAJE_SOLICITADO", "VIAJE_ASIGNADO", "SOLICIT
 const MAX_INTENTOS = 8;
 const MAX_ESPERA_MS = 5 * 60_000;
 
-function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => new Date() }) {
-  if (!prisma?.notificacionM8 || typeof clienteM8?.post !== "function" || typeof obtenerToken !== "function") {
+function crearOutboxM8({ prisma, clienteM8, obtenerToken, publicarEvento, logger, reloj = () => new Date() }) {
+  const tieneHttp = typeof clienteM8?.post === "function" && typeof obtenerToken === "function";
+  if (!prisma?.notificacionM8 || (!tieneHttp && typeof publicarEvento !== "function")) {
     throw new Error("Faltan dependencias para el outbox de M8");
   }
+  const enviar = typeof publicarEvento === "function"
+    ? publicarEvento
+    : async ({ eventoId, cuerpo }) => {
+      // Transporte vigente según contrato openapi-m5-actualizado-v1.5.3 (x-integraciones.M8).
+      const token = await obtenerToken();
+      await clienteM8.post("/api/v1/eventos", cuerpo, {
+        token,
+        claveIdempotencia: eventoId,
+      });
+    };
   let cicloEnCurso = false;
   let temporizador = null;
 
@@ -100,11 +111,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
 
         const intento = evento.intentos + 1;
         try {
-          const token = await obtenerToken();
-          await clienteM8.post("/api/v1/eventos", evento.cuerpo, {
-            token,
-            claveIdempotencia: evento.eventoId,
-          });
+          await enviar({ eventoId: evento.eventoId, cuerpo: evento.cuerpo, tipo: evento.tipo });
           await prisma.notificacionM8.updateMany({
             where: { eventoId: evento.eventoId, estado: "PENDIENTE" },
             data: { estado: "ENVIADA", intentos: intento, enviadoEn: reloj(), ultimoError: null },
