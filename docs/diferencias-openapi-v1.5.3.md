@@ -1,7 +1,8 @@
 # Alineación de `src/main.js` (y módulos) con `docs/openapi-m5-actualizado-v1.5.3.yml`
 
-Última revisión: 2026-11-29. El contrato v1.5.3 es la fuente de verdad; este archivo registra qué está
-resuelto, qué decisiones se tomaron y qué queda para seguimiento.
+Última revisión: 2026-11-29. Verificación de pendientes contra el código: 2026-11-30. Verificación
+de campos de solicitud contra el contrato: 2026-11-30. El contrato v1.5.3 es la fuente de verdad;
+este archivo registra qué está resuelto, qué decisiones se tomaron y qué queda para seguimiento.
 
 ## Resumen
 
@@ -14,6 +15,24 @@ resuelto, qué decisiones se tomaron y qué queda para seguimiento.
   evento `VIAJE_CREADO` idempotente, `CONDUCTOR_ASIGNADO`, campos `viaje_id` / `estado_busqueda` /
   `actualizada_en`, esquemas Zod estrictos, autorización de M3 por scope, `problem+json` en
   `/offers/`, restricción de `DELETE /solicitudes/:id` y propagación de `viajeId` al outbox de M8.
+
+## ⚠️ Pendientes activos (verificado contra el código el 2026-11-30)
+
+> Los dos puntos de seguimiento siguen **sin implementar**. Se revisaron `src/main.js`,
+> `src/comun/`, `src/integraciones/`, `src/respuesta/` y `.env.example`.
+>
+> La verificación de campos de solicitud del 2026-11-30 sumó las divergencias de la sección 5
+> (`cliente_email`, `moneda`, roles, audience y estados legacy). No son brechas funcionales
+> confirmadas, pero conviene resolverlas antes de release.
+
+1. **[ ] Cotejar las rutas por defecto contra los despliegues reales de M3, M4, M6 y M8 antes de release.**
+   No hay en el repo registro de ese cotejo. Las URLs y rutas siguen siendo configurables por
+   entorno, con defaults locales (`src/main.js:352-362`, rutas en `src/main.js:369-397` y
+   `.env.example:45-57`). La verificación requiere confirmación externa de cada módulo.
+2. **[ ] Reemplazar las dos consultas por fila de `enriquecerSolicitud` por una única agregación.**
+   El N+1 sigue vigente: `GET /api/v1/solicitudes` hace un `findMany` y luego llama a
+   `enriquecerSolicitud` por cada fila (`src/main.js:838-839`), y esa función ejecuta dos
+   `findFirst` por solicitud (`src/main.js:89-110`).
 
 ## Decisiones acordadas
 
@@ -67,7 +86,39 @@ resuelto, qué decisiones se tomaron y qué queda para seguimiento.
 | M6 → M5 | `TripCancelled` validado sin `correlationId`, `tripId` en la raíz, `cancelledBy`/`CLIENT_NO_SHOW` respetados y redespacho con solicitud nueva. |
 | M8 | Los cuatro hitos se encolan en su momento correspondiente; `solicitudId` siempre presente, conductor y `canalesPreferidos` completos, 4xx no reintentables y `viajeId` incluido en `VIAJE_ASIGNADO` cuando ya existe. |
 
-## 5. Seguimiento (no son brechas funcionales conocidas)
+## 5. Divergencias de campos de solicitud vs. contrato (verificado 2026-11-30)
+
+Se contrastó el cuerpo y las respuestas de `POST /api/v1/solicitudes/desde-reserva` (y las
+representaciones de `Solicitud`) contra `SolicitudDesdeReservaCreate`, `ActivacionReserva`,
+`Solicitud` y los esquemas de `Latitud`, `Longitud` y `Moneda`.
+
+**`validarPunto` no se aleja del contrato.** `src/main.js:175` valida latitud `-90..90` y longitud
+`-180..180` y responde `400`, igual que `Latitud`/`Longitud` del YAML. El único matiz es que usa
+`Number(...)`: `null`, `""` o `true` se convierten en `0`/`1` y pasarían el rango. Hoy no se observa
+porque el esquema Zod (`z.number()`) valida antes en las rutas del contrato; es una laxitud latente
+si se llamara a `validarPunto` sin esa capa.
+
+### Divergencias reales
+
+| Tema | Código | Contrato | Impacto |
+| :--- | :--- | :--- | :--- |
+| `cliente_email` | El handler lo lee y valida (`src/main.js:763`, `src/main.js:768`) | `SolicitudDesdeReservaCreate` tiene `additionalProperties: false` y no define el campo | Un llamador externo que lo envíe recibe `400` por Zod `.strict()`; la rama del handler es inalcanzable |
+| `moneda` | `^[A-Z]{3}$` (`src/comun/esquemasContrato.js:10`) | `Moneda` solo exige `minLength: 1` | El código es más estricto: `"ars"` o `"PESO"` son válidos para el YAML y `400` en M5 |
+| Roles de `desde-reserva` | Acepta `SERVICIO` o `reservas-be` (`src/main.js:755`) | `security: bearerAuth: [SERVICIO]` | El código es más permisivo que el contrato |
+| Audience JWT | Solo valida `aud` si `JWT_AUDIENCE` está definido (`src/main.js:1032`) | El contrato indica que M5 valida la audiencia | Con `JWT_AUDIENCE` vacío no se valida `aud` (figura como pendiente con M1) |
+| Estados legacy | La cancelación contempla `PENDIENTE_ASIGNACION` (`src/main.js:867`) | `EstadoSolicitud` es solo minúscula (`pendiente`, `buscando`, ...) | Si existen filas antiguas con ese estado, `mapSolicitud` lo devuelve fuera del enum |
+
+### Diferencias que no violan el contrato
+
+- `mapSolicitud` (`src/main.js:113`) agrega campos `camelCase` y extras (`solicitudId`, `origen`,
+  `destino`, `vehiculo_id`, `costo`, `moneda`, `tipoActivacion`, etc.). El esquema `Solicitud` no
+  define `additionalProperties: false`, por lo que la respuesta sigue siendo válida, pero expone más
+  campos que el contrato.
+- `nombre_cliente` y `nombre_conductor` son opcionales en el contrato y el código no los completa.
+- La respuesta `201`/`200` de `desde-reserva` devuelve exactamente `{ reserva_id, solicitud_id, estado }`,
+  alineada con `ActivacionReserva` (`additionalProperties: false`).
+
+## 6. Seguimiento (no son brechas funcionales conocidas)
 
 - [x] Unificar operaciones del contrato bajo `/api/v1` y corregir `401` en consultas.
 - [x] Cubrir `application/problem+json` también en `/offers/`.
@@ -75,6 +126,24 @@ resuelto, qué decisiones se tomaron y qué queda para seguimiento.
 - [x] Completar `mapSolicitud`, `tipoEventoContrato` y eventos de auditoría.
 - [x] Alinear M3, M4, M6 y M8 con el contrato v1.5.3.
 - [x] Endurecer validaciones de entrada con esquemas estrictos para JWT externo.
-- [ ] Cotejar las rutas por defecto contra los despliegues reales de M3, M4, M6 y M8 antes de release.
-- [ ] Si el volumen de `GET /solicitudes` crece, reemplazar las dos consultas por fila de
-      `enriquecerSolicitud` por una única agregación (hoy es N+1, funcional pero no óptimo).
+- [ ] **Definir `cliente_email` para `desde-reserva`**: el handler lo soporta (`src/main.js:763`) pero
+      el contrato no lo admite (`additionalProperties: false`). Quitar la rama o agregar el campo al
+      contrato v1.5.3. _Verificado 2026-11-30: hoy es contradictorio._
+- [ ] **Alinear la validación de `moneda`**: el código exige `^[A-Z]{3}$`
+      (`src/comun/esquemasContrato.js:10`) y el contrato solo `minLength: 1`. Relajar o documentar
+      que M5 exige ISO-4217 de tres letras.
+- [ ] **Definir si `reservas-be` es un alias válido** de `SERVICIO` o quitarlo de
+      `requerirRol("SERVICIO", "reservas-be")` (`src/main.js:755`); el contrato solo declara
+      `SERVICIO`.
+- [ ] **Definir si `JWT_AUDIENCE` es obligatorio**: si queda vacío, M5 no valida `aud`
+      (`src/main.js:1032`), a diferencia de lo que describe el contrato.
+- [ ] **Revisar estados legacy** (`PENDIENTE_ASIGNACION`) para que las respuestas respeten el enum
+      `EstadoSolicitud` (`src/main.js:867`).
+- [ ] **Cotejar las rutas por defecto contra los despliegues reales de M3, M4, M6 y M8 antes de release.**
+      _Verificado 2026-11-30: sigue pendiente._ No hay evidencia en el repo de un cotejo contra
+      despliegues reales; solo existen defaults por entorno en `src/main.js:352-362` y rutas
+      configurables en `src/main.js:369-397` / `.env.example:45-57`.
+- [ ] **Si el volumen de `GET /solicitudes` crece, reemplazar las dos consultas por fila de
+      `enriquecerSolicitud` por una única agregación (hoy es N+1, funcional pero no óptimo).**
+      _Verificado 2026-11-30: sigue pendiente._ El listado sigue siendo N+1: `src/main.js:838-839`
+      llama a `enriquecerSolicitud` por fila y `src/main.js:89-110` hace dos `findFirst` por solicitud.

@@ -53,20 +53,27 @@ async function readBody(req) {
 }
 
 function mapDbToUi(row) {
+  const origen = row.origen || (row.origen_latitud != null && row.origen_longitud != null
+    ? { lat: row.origen_latitud, lng: row.origen_longitud }
+    : undefined);
+  const destino = row.destino || (row.destino_latitud != null && row.destino_longitud != null
+    ? { lat: row.destino_latitud, lng: row.destino_longitud }
+    : undefined);
+  const reservaId = row.reserva_id ?? row.reservaId ?? null;
   return {
-    solicitudId: row.solicitudId || row.idSolicitud,
-    clienteId: row.clienteId || row.idCliente,
-    origen: row.origen,
-    destino: row.destino,
-    tipoVehiculo: row.tipoVehiculo,
+    solicitudId: row.solicitud_id || row.solicitudId || row.idSolicitud,
+    clienteId: row.cliente_id || row.clienteId || row.idCliente,
+    origen,
+    destino,
+    tipoVehiculo: row.tipo_vehiculo || row.tipoVehiculo,
     vehiculo_id: row.vehiculo_id ?? null,
-    costo: row.costo ?? null,
-    moneda: row.moneda ?? null,
-    tipoActivacion: row.tipoActivacion,
-    reservaId: row.reservaId || null,
-    conductorId: row.conductorId || null,
+    costo: row.tarifa_estimada?.total_estimado ?? row.costo ?? null,
+    moneda: row.tarifa_estimada?.moneda ?? row.moneda ?? null,
+    tipoActivacion: row.tipoActivacion || (reservaId ? 'Reserva' : 'Inmediata'),
+    reservaId,
+    conductorId: row.conductor_id ?? row.conductorId ?? null,
     estado: row.estado,
-    creadaEn: row.creadaEn,
+    creadaEn: row.creada_en || row.creadaEn,
     ofertaEnviadaEn: null
   };
 }
@@ -414,7 +421,7 @@ http.createServer(async (req, res) => {
       if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
       const solicitudId = decodeURIComponent(getSolicitudMatch[1]);
       const row = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solicitudId)}`, { headers: { 'Cache-Control': 'no-cache' } });
-      if (row.clienteId !== auth.identidadId) return json(res, 403, { error: 'Solo podés consultar tus propios viajes.' });
+      if ((row.cliente_id || row.clienteId) !== auth.identidadId) return json(res, 403, { error: 'Solo podés consultar tus propios viajes.' });
       return json(res, 200, { solicitud: { ...mapDbToUi(row), clienteNombre: auth.nombre || auth.username || 'Cliente' } });
     } catch (error) {
       return json(res, error.statusCode || 502, { error: error.message || 'No se pudo consultar la solicitud.' });
@@ -429,9 +436,9 @@ http.createServer(async (req, res) => {
       if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
       const solicitudId = decodeURIComponent(cancelSolicitudMatch[1]);
       const solicitudes = await apiRequest('/api/v1/solicitudes');
-      const propia = solicitudes.find(row => (row.solicitudId || row.idSolicitud) === solicitudId);
+      const propia = solicitudes.find(row => (row.solicitud_id || row.solicitudId || row.idSolicitud) === solicitudId);
       if (!propia) return json(res, 404, { error: 'Solicitud no encontrada.' });
-      if ((propia.clienteId || propia.idCliente) !== auth.identidadId) return json(res, 403, { error: 'Solo podés cancelar tus propios viajes.' });
+      if ((propia.cliente_id || propia.clienteId || propia.idCliente) !== auth.identidadId) return json(res, 403, { error: 'Solo podés cancelar tus propios viajes.' });
       const result = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solicitudId)}/cancelar`, { method: 'POST' });
       return json(res, 200, { solicitud: { ...mapDbToUi(result), clienteNombre: auth.nombre || auth.username || 'Cliente' } });
     } catch (error) {
@@ -469,57 +476,6 @@ http.createServer(async (req, res) => {
       return json(res, error.statusCode || 502, {
         error:
           `${error.message} Verificá que la API de bd esté ejecutándose en ${API_URL}.`
-      });
-    }
-  }
-
-  // ELIMINAR SOLICITUD: rol solicitud-be.
-  const deleteSolicitudMatch =
-    url.pathname.match(/^\/api\/solicitudes\/([^/]+)$/);
-
-  if (
-    req.method === 'DELETE' &&
-    deleteSolicitudMatch
-  ) {
-    try {
-      const auth = await requireRole(req, 'solicitud-be');
-
-      if (auth.error) {
-        const message = auth.error === 403
-          ? 'Se requiere el rol solicitud-be.'
-          : 'Autenticación requerida o configuración de Keycloak incorrecta.';
-
-        return json(res, auth.error, { error: message });
-      }
-
-      let solicitudId;
-
-      try {
-        solicitudId = decodeURIComponent(deleteSolicitudMatch[1]);
-      } catch {
-        return json(res, 400, {
-          error: 'El identificador de la solicitud no es válido.'
-        });
-      }
-
-      if (!solicitudId) {
-        return json(res, 400, {
-          error: 'El identificador de la solicitud no es válido.'
-        });
-      }
-
-      const result = await apiRequest(
-        `/api/v1/solicitudes/${encodeURIComponent(solicitudId)}`,
-        { method: 'DELETE' }
-      );
-
-      return json(res, 200, result);
-
-    } catch (error) {
-      console.error('Error al eliminar solicitud:', error);
-
-      return json(res, error.statusCode || 502, {
-        error: error.message || 'No se pudo eliminar la solicitud.'
       });
     }
   }

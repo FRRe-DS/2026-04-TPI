@@ -11,6 +11,7 @@ function jsonCanonico(valor) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CANCELADO_POR = new Set(["CLIENT", "DRIVER"]);
+const ESTADOS_VIAJE_M6 = new Set(["PENDING_ARRIVAL", "DRIVER_ARRIVED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]);
 
 // Valida el evento según TripCancelledEvent del contrato v1.5.3: sobre (eventId, eventType, eventVersion,
 // occurredAt, tripId) + payload (requestId, clientId, driverId, cancelledBy, reason, previousState,
@@ -23,13 +24,14 @@ function validarEventoCancelado(evento) {
     evento?.eventType !== "TripCancelled" ||
     typeof evento.eventId !== "string" || !UUID.test(evento.eventId) ||
     !Number.isFinite(Date.parse(evento.occurredAt)) ||
-    (evento.eventVersion !== undefined && !Number.isInteger(evento.eventVersion)) ||
+    !Number.isInteger(evento.eventVersion) || evento.eventVersion < 1 ||
     typeof tripId !== "string" || !UUID.test(tripId) ||
     typeof p?.requestId !== "string" || !UUID.test(p.requestId) ||
     typeof p?.clientId !== "string" || !UUID.test(p.clientId) ||
     typeof p?.driverId !== "string" || !UUID.test(p.driverId) ||
     !CANCELADO_POR.has(p?.cancelledBy) ||
     typeof p?.reason !== "string" ||
+    !ESTADOS_VIAJE_M6.has(p?.previousState) ||
     typeof p?.requiresRedispatch !== "boolean";
   if (invalido) {
     throw Object.assign(new Error("Evento TripCancelled de M6 inválido"), { noReintentar: true });
@@ -43,7 +45,7 @@ function correspondeRedespacho(p) {
   return p.requiresRedispatch === true && p.cancelledBy === "DRIVER" && p.reason !== "CLIENT_NO_SHOW";
 }
 
-async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSolicitud, logger }) {
+async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSolicitud, alCrearSolicitudTx, logger }) {
   if (!prisma?.$transaction || typeof alRedespachar !== "function") {
     throw new Error("Faltan dependencias para procesar cancelaciones de M6");
   }
@@ -118,6 +120,7 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSol
           detalle: `Solicitud creada por redespacho de ${solicitud.idSolicitud} (viaje cancelado por el conductor)`,
         },
       });
+      await alCrearSolicitudTx?.(nueva, tx);
       return {
         resultado: "redespacho",
         solicitudId: solicitud.idSolicitud,

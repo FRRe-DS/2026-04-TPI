@@ -178,4 +178,20 @@ describe("outbox de hitos de la solicitud a M8 (contrato v1.5.3)", () => {
     assert.match(prisma.eventosHistorial[0].detalle, /M8/);
     assert.match(prisma.eventosHistorial[0].detalle, /no reintentable/);
   });
+
+  test("encolarHito usa el cliente transaccional tx cuando se le pasa", async () => {
+    const prisma = crearPrismaFalso();
+    let usoTx = false;
+    const tx = {
+      notificacionM8: {
+        upsert: async (args) => {
+          usoTx = true;
+          return prisma.notificacionM8.upsert(args);
+        },
+      },
+    };
+    await crear(prisma).encolarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: "s-tx", datosViaje, tx });
+    assert.equal(usoTx, true);
+    assert.equal(prisma.filas.size, 1);
+  });
 });

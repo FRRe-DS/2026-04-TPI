@@ -30,6 +30,8 @@ la documentación y las pruebas.
 - `docs/openapi-a.yml`: contrato de integración publicado para M5.
 - `docs/contrato-interno-m5.md`: acuerdos internos y dependencias de la lógica
   de asignación.
+- `docs/mensajeria.md`: mensajería sincrónica y asincrónica del backend M5
+  (HTTP, RabbitMQ, outbox y jobs internos).
 - `bd/.env.example` y `front/.env.example`: plantillas de configuración. Los
   archivos `.env` locales pueden contener secretos y no deben subirse al
   repositorio.

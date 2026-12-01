@@ -166,6 +166,10 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
             tx
           );
         }
+        // Hito para M8 (contrato v1.5.3): VIAJE_ASIGNADO dentro de la misma transacción que confirma al ganador.
+        if (typeof deps.informarHitoM8 === "function") {
+          await deps.informarHitoM8({ tipo: "VIAJE_ASIGNADO", solicitudId, conductorId, tx });
+        }
         return hermanas;
       })
     );
@@ -208,10 +212,6 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
   await intentar("cacheOfertas", () =>
     deps.cacheOfertas.eliminar([ofertaId, ...canceladas.map((c) => c.ofertaId)])
   );
-  // Hito para M8 (contrato v1.5.3): VIAJE_ASIGNADO al confirmar al ganador, sin esperar a que M6 cree el viaje.
-  if (typeof deps.informarHitoM8 === "function") {
-    await intentar("hitoM8", () => deps.informarHitoM8({ tipo: "VIAJE_ASIGNADO", solicitudId, conductorId }));
-  }
   await intentar("conductorAsignado", async () => {
     tripId = await notificarAsignacionUnaVez(deps, { solicitudId, conductorId, ofertaId });
   });

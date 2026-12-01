@@ -176,5 +176,9 @@ describe("consumo de cancelaciones de M6 (contrato v1.5.3)", () => {
     assert.throws(() => validarEventoCancelado(sinRaiz), { noReintentar: true });
     assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, cancelledBy: "ADMIN" } }), { noReintentar: true });
     assert.throws(() => validarEventoCancelado({ ...evento, eventType: "TripCompleted" }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, eventVersion: undefined }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, eventVersion: 0 }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, previousState: undefined } }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, previousState: "UNKNOWN" } }), { noReintentar: true });
   });
 });

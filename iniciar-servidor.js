@@ -56,11 +56,19 @@ function sincronizarEnv() {
     return encontrada ? encontrada.slice(k.length + 1).trim() : '';
   };
   const fijar = (lineas, k, v, condicion = () => true) => {
-    const i = lineas.findIndex((l) => l.startsWith(k + '='));
-    const actual = i >= 0 ? lineas[i].slice(k.length + 1).trim() : '';
-    if (condicion(actual)) {
-      if (i >= 0) lineas[i] = k + '=' + v;
-      else lineas.push(k + '=' + v);
+    const indices = [];
+    for (let idx = 0; idx < lineas.length; idx += 1) {
+      if (lineas[idx].startsWith(k + '=')) indices.push(idx);
+    }
+    const actual = indices.length > 0 ? lineas[indices[indices.length - 1]].slice(k.length + 1).trim() : '';
+    const valorFinal = condicion(actual) ? v : actual;
+    if (indices.length > 0) {
+      lineas[indices[0]] = k + '=' + valorFinal;
+      for (let j = indices.length - 1; j >= 1; j -= 1) {
+        lineas.splice(indices[j], 1);
+      }
+    } else if (condicion(actual)) {
+      lineas.push(k + '=' + v);
     }
   };
 
@@ -116,7 +124,7 @@ function sincronizarEnv() {
   fijar(root, 'M2_AUDIENCIA_TOKENS', 'm2-clientes', vacio);
   fijar(root, 'M2_CAMPO_ROLES', 'roles', vacio);
   fijar(root, 'M5_SERVICE_SUB', 'm5-solicitudes', vacio);
-  fijar(root, 'M6_RABBITMQ_URL', '', (v) => v === 'amqp://m6:m6@localhost:5672');
+  fijar(root, 'M6_RABBITMQ_URL', 'amqp://m6:m6@localhost:5672', vacio);
 
   fijar(front, 'FRONT_PORT', '3005', vacio);
   fijar(front, 'API_URL', 'http://localhost:3001');

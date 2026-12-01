@@ -30,7 +30,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
   // Encola un hito de la solicitud. Es idempotente por (solicitud, tipo): encolar dos veces el mismo hito
   // no duplica el aviso. `solicitudId` va siempre; `viajeId` solo si M6 ya lo creó.
   //   tipo: VIAJE_SOLICITADO | VIAJE_ASIGNADO | SOLICITUD_CANCELADA | BUSQUEDA_SIN_CONDUCTOR
-  async function encolarHito({ tipo, solicitudId, datosViaje, conductorId, viajeId, motivo, ocurridoEn }) {
+  async function encolarHito({ tipo, solicitudId, datosViaje, conductorId, viajeId, motivo, ocurridoEn, tx }) {
     if (!TIPOS_HITO.includes(tipo)) throw new Error(`Tipo de hito desconocido para M8: ${tipo}`);
     if (!solicitudId || !datosViaje?.clienteId) throw new Error("Faltan datos para encolar el evento de M8");
     if (tipo === "VIAJE_ASIGNADO" && !conductorId) throw new Error("VIAJE_ASIGNADO necesita el conductor ganador");
@@ -63,7 +63,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
 
     // requestIdM6 (columna de la clave única) vale lo mismo que solicitudId: M6 usa el solicitud_id como requestId.
     const requestIdM6 = solicitudId;
-    await prisma.notificacionM8.upsert({
+    await (tx ?? prisma).notificacionM8.upsert({
       where: { solicitudId_requestIdM6_tipo: { solicitudId, requestIdM6, tipo } },
       // eventoId de la fila = eventoId del cuerpo = clave de idempotencia del envío.
       create: { eventoId: cuerpo.eventoId, solicitudId, requestIdM6, tipo, cuerpo },

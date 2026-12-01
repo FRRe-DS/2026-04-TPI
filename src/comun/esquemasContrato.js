@@ -7,7 +7,7 @@ const identificador = z.string().uuid("debe ser un UUID válido");
 const latitud = z.number().min(-90, "debe estar entre -90 y 90").max(90, "debe estar entre -90 y 90");
 const longitud = z.number().min(-180, "debe estar entre -180 y 180").max(180, "debe estar entre -180 y 180");
 const tipoVehiculo = z.enum(["AUTO", "MOTO"]);
-const moneda = z.string().regex(/^[A-Z]{3}$/, "debe ser un código ISO 4217 de 3 letras");
+const moneda = z.string().trim().min(1, "moneda es obligatoria");
 
 const esquemaTrayectoEstimacion = z
   .object({

@@ -11,7 +11,7 @@ const { conReintentoPorDeadlock, conTimeout } = require("./transacciones");
 const { EstadoBusqueda, TipoEvento } = require("../comun/estados");
 const { registrarOfertasFinalizadas, registrarAvisoFallido } = require("../comun/metricas");
 
-async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_POR_CLIENTE" }, deps) {
+async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_POR_CLIENTE", motivoHito }, deps) {
   validarDependencias(deps);
   const reloj = deps.reloj ?? (() => new Date());
   const ahora = reloj();
@@ -36,6 +36,14 @@ async function procesarCancelacionSolicitud({ solicitudId, motivo = "CANCELADA_P
           },
           tx
         );
+      }
+      if (typeof deps.informarHitoM8 === "function") {
+        await deps.informarHitoM8({
+          tipo: "SOLICITUD_CANCELADA",
+          solicitudId,
+          ...(motivoHito ? { motivo: motivoHito } : {}),
+          tx,
+        });
       }
       return cerradas;
     })

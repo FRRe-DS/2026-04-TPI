@@ -54,7 +54,7 @@ describe("Esquemas estrictos del contrato v1.5.3", () => {
     assert.equal(esquemaSolicitudDesdeReservaCreate.safeParse({ ...base, reserva_id: "r1" }).success, false);
     assert.equal(
       esquemaSolicitudDesdeReservaCreate.safeParse({
-        ...base, tarifa_estimada: { moneda: "ars", total_estimado: 5700 },
+        ...base, tarifa_estimada: { moneda: "", total_estimado: 5700 },
       }).success,
       false
     );
