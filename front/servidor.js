@@ -79,14 +79,28 @@ function mapDbToUi(row) {
 }
 
 async function apiRequest(route, options = {}) {
-  const response = await fetch(`${API_URL}${route}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-m5-internal-token': process.env.INTERNAL_API_TOKEN || '',
-      ...(options.headers || {})
-    }
-  });
+  let response;
+
+  try {
+    response = await fetch(`${API_URL}${route}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-m5-internal-token': process.env.INTERNAL_API_TOKEN || '',
+        ...(options.headers || {})
+      }
+    });
+  } catch (cause) {
+    const detalle = cause?.cause?.code || cause?.code || cause?.message || String(cause);
+    console.error(`No se pudo contactar la API M5 en ${API_URL}${route}: ${detalle}`);
+
+    const error = new Error(
+      `No se pudo contactar la API M5 en ${API_URL}. Verificá que el backend esté corriendo.`
+    );
+    error.statusCode = 503;
+    error.cause = cause;
+    throw error;
+  }
 
   const text = await response.text();
 
@@ -351,7 +365,7 @@ http.createServer(async (req, res) => {
       });
       return json(res, 200, tarifa);
     } catch (error) {
-      return json(res, error.statusCode || 502, { error: error.message || 'No se pudo calcular la tarifa.' });
+      return json(res, error.statusCode || 503, { error: error.message || 'No se pudo calcular la tarifa.' });
     }
   }
 
