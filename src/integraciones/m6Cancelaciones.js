@@ -73,11 +73,17 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSol
         return { resultado: "evento_obsoleto" };
       }
 
+      const redespachar = correspondeRedespacho(payload);
+      // La fila vieja libera la reserva para poder transferirla a la nueva sin violar @unique.
+      const reservaIdOriginal = solicitud.reservaId ?? null;
       const cambio = await tx.solicitud.updateMany({
         where: { idSolicitud: solicitud.idSolicitud, estado: "asignada" },
-        data: { estado: "cancelada", viajeId: payload.tripId, ...(correspondeRedespacho(payload) ? { reservaId: null } : {}) },
+        data: { estado: "cancelada", viajeId: payload.tripId, ...(redespachar ? { reservaId: null } : {}) },
       });
       if (cambio.count !== 1) return { resultado: "evento_obsoleto" };
+      // `solicitud` es una copia de la fila y no refleja el updateMany. Se invalida el valor
+      // local para que ninguna rama posterior propague un reservaId que la fila ya no tiene.
+      if (redespachar) solicitud.reservaId = null;
 
       await tx.evento.create({
         data: {
@@ -89,7 +95,7 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSol
         },
       });
 
-      if (!correspondeRedespacho(payload)) return { resultado: "cancelada", solicitudId: solicitud.idSolicitud };
+      if (!redespachar) return { resultado: "cancelada", solicitudId: solicitud.idSolicitud };
 
       // Nueva solicitud con nuevo solicitud_id (que también es el requestId del viaje nuevo en M6).
       const nuevoId = crypto.randomUUID();
@@ -105,7 +111,8 @@ async function procesarCancelacionM6(evento, { prisma, alRedespachar, alCrearSol
           costo: solicitud.costo,
           moneda: solicitud.moneda,
           tipoActivacion: solicitud.tipoActivacion,
-          reservaId: solicitud.reservaId ?? null,
+          // La reserva viaja con la solicitud de redespacho; la fila vieja ya la liberó arriba.
+          reservaId: reservaIdOriginal,
           requestIdM6: nuevoId,
           intentoDespacho: 1,
           viajeId: null,
