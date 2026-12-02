@@ -776,3 +776,32 @@ oferta" es el tiempo desde la creación de la solicitud hasta que la oferta se p
 | Resultado | Límite observado: G13 colapsa desde 50 VU por retención de conexiones; con el arreglo de una línea, 97,8 % de asignaciones con 50 VU |
 | Dificultad o bloqueo | Los cambios de G13 llegaron el día de la entrega: no hubo tiempo de repetir B, C y D con el arreglo |
 | Siguiente acción | Pasarle a G13 el arreglo y las recomendaciones; repetir los escenarios cuando lo integre |
+
+### 02/12/2026 - Publicación de la imagen de G04 en GHCR
+
+- El CI de G13 ya tiene un job `publish`, que agregó el propio grupo (`b78aeb2`). En cada push a
+  `main`, y solo si pasaron los otros seis jobs, publica la imagen en GHCR
+  (`ghcr.io/frre-ds/2026-13-tpi`) con dos tags: el SHA del commit y `latest` (RNF-04).
+- A G04 le faltaba. Se le agregó el mismo job, idéntico al de G13, para que las dos
+  implementaciones publiquen sus imágenes con la misma regla.
+- Hoy el CI de `main` de G04 tiene dos jobs en rojo:
+  - `e2e`, por el error de la aceptación (`requestIdM6`);
+  - `secrets`, por las claves sin rotar de los `.env.example`.
+
+  Por eso, `publish` no va a correr hasta que G04 los resuelva.
+- Se decidió mantener la misma condición que en G13, sin excepciones para G04: no se publica una
+  imagen que no pasó todos los controles del pipeline.
+- El trabajo del equipo DevOps se presentó el 30/11. Las correcciones pendientes de G04 quedan a
+  cargo del grupo, que ya tiene los hallazgos documentados con archivo y línea.
+
+| Campo | Detalle |
+|---|---|
+| Responsable/s | Fidanza, Felipe · Jerez, Fabricio E. · Urturi, Renzo O. |
+| Módulo | M5 (G04) |
+| Objetivo | Publicar la imagen de G04 en GHCR desde el CI, igual que G13 |
+| Decisiones/acuerdos | Misma regla en los dos repositorios: la imagen se publica solo si pasaron los seis jobs. Las correcciones para que el CI de G04 quede en verde (el `requestIdM6` y la rotación de secretos) las hace G04 |
+| Repositorio/issue/PR | G04, branch `devops/publicar-imagen` |
+| Evidencia | CI de `main` de G04 con `e2e` y `secrets` en rojo (https://github.com/FRRe-DS/2026-04-TPI/actions/runs/46488822816). CI de `main` de G13 con `publish` en verde (https://github.com/FRRe-DS/2026-13-TPI/actions/runs/46957946932) |
+| Resultado | El pipeline de G04 queda con la publicación de la imagen, como el de G13 |
+| Dificultad o bloqueo | La imagen de G04 no se publica mientras `e2e` y `secrets` sigan en rojo |
+| Siguiente acción | G04 corrige el `requestIdM6` y rota los secretos; con el CI en verde, la imagen se publica sola al mergear a `main` |
