@@ -442,6 +442,23 @@ http.createServer(async (req, res) => {
     }
   }
 
+  const mchHist = url.pathname.match(/^\/api\/solicitudes\/([0-9a-f-]{36})\/historial$/i);
+  if (req.method === 'GET' && mchHist) {
+    try {
+      const auth = await requireRole(req, 'clientes-be');
+      if (auth.error) return json(res, auth.error, { error: auth.error === 403 ? 'Se requiere el rol clientes-be.' : 'Autenticación requerida o configuración de Keycloak incorrecta.' });
+      const solId = decodeURIComponent(mchHist[1]);
+      const hdrs = { 'Cache-Control': 'no-cache' };
+      if (req.headers.authorization) hdrs.Authorization = req.headers.authorization;
+      const row = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solId)}`, { headers: hdrs });
+      if ((row.cliente_id || row.clienteId) !== auth.identidadId) return json(res, 403, { error: 'Solo podés consultar el historial de tus propios viajes.' });
+      const evts = await apiRequest(`/api/v1/solicitudes/${encodeURIComponent(solId)}/historial`, { headers: hdrs });
+      return json(res, 200, { eventos: Array.isArray(evts) ? evts : [] });
+    } catch (err) {
+      return json(res, err.statusCode || 502, { error: err.message || 'No se pudo consultar el historial.' });
+    }
+  }
+
   // CANCELAR VIAJE ACTIVO: rol clientes-be.
   const cancelSolicitudMatch = url.pathname.match(/^\/api\/solicitudes\/([^/]+)\/cancelar$/);
   if (req.method === 'POST' && cancelSolicitudMatch) {
