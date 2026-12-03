@@ -1,0 +1,41 @@
+
+
+  █ THRESHOLDS 
+
+    http_req_duration
+    ✗ 'p(95)<1000' p(95)=4.93s
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 5100    77.455486/s
+    checks_succeeded...: 100.00% 5100 out of 5100
+    checks_failed......: 0.00%   0 out of 5100
+
+    ✓ ubicacion 200
+    ✓ estado 200
+    ✓ cercanos 200
+    ✓ reserva 200
+    ✓ estimacion 200
+
+    HTTP
+    http_req_duration..............: avg=671.19ms min=321.27µs med=3.98ms p(90)=3.78s p(95)=4.93s p(99)=5.36s max=5.72s
+      { expected_response:true }...: avg=671.19ms min=321.27µs med=3.98ms p(90)=3.78s p(95)=4.93s p(99)=5.36s max=5.72s
+    http_req_failed................: 0.00%  0 out of 5100
+    http_reqs......................: 5100   77.455486/s
+
+    EXECUTION
+    iteration_duration.............: avg=4.35s    min=1.18s    med=4.8s   p(90)=6.3s  p(95)=6.39s p(99)=6.73s max=6.75s
+    iterations.....................: 1020   15.491097/s
+    vus............................: 2      min=2         max=100
+    vus_max........................: 100    min=100       max=100
+
+    NETWORK
+    data_received..................: 5.8 MB 89 kB/s
+    data_sent......................: 1.4 MB 21 kB/s
+
+
+

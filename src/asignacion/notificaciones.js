@@ -73,8 +73,8 @@ function crearNotificaciones({ clienteM3, clienteM4, clienteM6, rutas, logger, o
     async reservarConductor({ solicitudId, conductorId }) {
       try {
         await clienteM4.post(
-          rutas.m4ReservarConductor(),
-          { conductor_id: conductorId },
+          rutas.m4ReservarConductor(conductorId),
+          { solicitud_id: solicitudId, estado_temporal: "RESERVADO" },
           { claveIdempotencia: `reservar:${solicitudId}:${conductorId}` }
         );
         return true;
@@ -176,8 +176,8 @@ function crearNotificaciones({ clienteM3, clienteM4, clienteM6, rutas, logger, o
       const resultados = await Promise.allSettled(
         lista.map(async (item) => {
           await clienteM4.post(
-            rutas.m4LiberarConductor(),
-            { conductor_id: item.conductorId, solicitud_id: item.solicitudId },
+            rutas.m4LiberarConductor(item.conductorId),
+            { solicitud_id: item.solicitudId, estado_temporal: "LIBERADO" },
             { claveIdempotencia: `liberar:${item.solicitudId}:${item.conductorId}` }
           );
           return item.conductorId;

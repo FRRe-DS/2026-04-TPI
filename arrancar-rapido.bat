@@ -36,13 +36,27 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Iniciando contenedores existentes (si ya estan corriendo no hace nada)...
-docker start despacho_db >nul 2>&1
-docker start keycloak >nul 2>&1
+echo Iniciando contenedores (MySQL, Redis y RabbitMQ)...
+docker compose -f bd/docker-compose.yml up -d
+docker ps -a --filter "name=^/keycloak$" --format "{{.Names}}" | findstr /x "keycloak" >nul
+if errorlevel 1 (
+  echo Creando contenedor Keycloak en 8081...
+  docker run -d --name keycloak -p 127.0.0.1:8081:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=Admin123! quay.io/keycloak/keycloak:26.8.1 start-dev
+) else (
+  docker start keycloak >nul 2>&1
+)
 
 REM Mocks M2-M9 (levantar-mocks.js ya avisa si el puerto estaba ocupado).
 echo Iniciando mocks M2-M9...
 start "M5 - Mocks (M2-M9)" cmd /k node levantar-mocks.js
+
+REM M4 real (repo hermano). M5 lo usa en 3000; el mock de M4 queda en 3004.
+if exist "..\2026-14-TPI\dist\index.js" (
+  echo Iniciando M4 real...
+  start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "cd /d ..\2026-14-TPI && node --env-file-if-exists=.env dist\index.js"
+) else (
+  echo [AVISO] M4 real no esta compilado en ..\2026-14-TPI. Ejecuta "npm install" y "npm run build" alli.
+)
 
 REM Backend M5 y Frontend BFF en ventanas separadas.
 echo Iniciando backend y frontend...

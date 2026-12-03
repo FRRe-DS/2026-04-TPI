@@ -129,7 +129,8 @@ function sincronizarEnv() {
   fijar(root, 'M2_URL', 'http://127.0.0.1:8082', (v) =>
     vacio(v) || v === 'http://localhost:3002' || urlLocal(8082)(v));
   fijar(root, 'M3_URL', 'http://127.0.0.1:3003', urlLocal(3003));
-  fijar(root, 'M4_URL', 'http://127.0.0.1:3004', urlLocal(3004));
+  fijar(root, 'M4_URL', 'http://127.0.0.1:3000', (v) =>
+    vacio(v) || v === 'http://localhost:3004' || v === 'http://127.0.0.1:3004');
   fijar(root, 'M6_URL', 'http://127.0.0.1:3006', urlLocal(3006));
   fijar(root, 'M7_URL', 'http://127.0.0.1:3007', urlLocal(3007));
   fijar(root, 'M8_URL', 'http://127.0.0.1:8088', (v) =>
@@ -153,14 +154,14 @@ function sincronizarEnv() {
     vacio(v) || v === '/api/v1/integration/drivers/dispatch-info' ||
     v === '/conductores/{id_conductor}/estado' || v === '/conductores/{id}/estado');
   quitar(root, 'M3_RUTA_CONDUCTOR_DETALLE');
-  fijar(root, 'M4_RUTA_BUSCAR', '/conductores/cercanos', (v) =>
-    vacio(v) || v === '/api/v1/conductores/cercanos');
-  fijar(root, 'M4_RUTA_ESTIMACION', '/rutas/estimacion', (v) =>
-    vacio(v) || v === '/api/v1/rutas/estimacion');
-  fijar(root, 'M4_RUTA_RESERVAR', '/reserva', (v) =>
-    vacio(v) || v === '/api/v1/reserva');
-  fijar(root, 'M4_RUTA_LIBERAR', '/api/v1/liberacion', (v) =>
-    vacio(v) || v === '/liberar' || v === '/api/v1/liberar');
+  fijar(root, 'M4_RUTA_BUSCAR', '/api/v1/conductores/cercanos', (v) =>
+    vacio(v) || v === '/conductores/cercanos');
+  fijar(root, 'M4_RUTA_ESTIMACION', '/api/v1/rutas/estimacion', (v) =>
+    vacio(v) || v === '/rutas/estimacion');
+  fijar(root, 'M4_RUTA_RESERVAR', '/api/v1/conductores/{id}/reserva', (v) =>
+    vacio(v) || v === '/reserva' || v === '/api/v1/reserva');
+  fijar(root, 'M4_RUTA_LIBERAR', '/api/v1/conductores/{id}/reserva', (v) =>
+    vacio(v) || v === '/api/v1/liberacion' || v === '/liberar' || v === '/api/v1/liberar');
   fijar(root, 'M6_RUTA_CREAR_VIAJE', '/api/v1/trips', (v) =>
     vacio(v) || v === '/trips');
   fijar(root, 'M7_RUTA_ESTIMACION', '/api/v1/tarifas/estimaciones', (v) =>
@@ -514,6 +515,28 @@ function abrirConsola(titulo, comando) {
   child.unref();
 }
 
+// Levanta los mocks M2-M9 si no están escuchando. Así el backend M5 nunca
+// arranca sin M7 (tarifas) ni M8 (eventos), aunque se inicie desde este script.
+async function asegurarMocks() {
+  const m7 = await verificarHttp(3007, '/');
+  const m8 = await verificarHttp(8088, '/');
+  if (m7 && m8) {
+    console.log('  - Mocks M2-M9 ya están respondiendo.');
+    return;
+  }
+
+  console.log('  - Iniciando mocks M2-M9...');
+  abrirConsola('M5 - Mocks (M2-M9)', 'node levantar-mocks.js');
+  for (let i = 1; i <= 30; i++) {
+    if ((await verificarHttp(3007, '/')) && (await verificarHttp(8088, '/'))) {
+      console.log('  - Mocks M2-M9 respondiendo.');
+      return;
+    }
+    await sleep(1000);
+  }
+  throw new Error('Los mocks M2-M9 no respondieron en 30 segundos.');
+}
+
 // Realiza una petición HTTP GET simple para verificar disponibilidad.
 function verificarHttp(puerto, ruta) {
   return new Promise((resolve) => {
@@ -555,6 +578,9 @@ function verificarHttp(puerto, ruta) {
 
     console.log('[6/7] Configurando realm, roles y usuarios en Keycloak...');
     await configurarKeycloak();
+
+    console.log('[6.5/7] Verificando mocks M2-M9 (M7 tarifas y M8 eventos)...');
+    await asegurarMocks();
 
     console.log('[7/7] Iniciando Backend M5 (3001) y Frontend BFF (3005)...');
     abrirConsola('M5 - Backend (3001)', 'node src/main.js');

@@ -37,7 +37,7 @@ describe("Avisos a M3, M4 y M6 (contrato v1.5.3)", () => {
     ]);
   });
 
-  test("hacia M4 la liberación lleva conductor_id y solicitud_id, de a uno", async () => {
+  test("hacia M4 la liberación lleva solicitud_id y estado_temporal LIBERADO, de a uno", async () => {
     const reqs = [];
     const notif = crear({ clienteM4: { post: async (ruta, cuerpo) => { reqs.push(cuerpo); } } });
     const lib = await notif.liberarConductores([
@@ -46,17 +46,17 @@ describe("Avisos a M3, M4 y M6 (contrato v1.5.3)", () => {
     ]);
     assert.deepEqual(lib, ["c2", "c5"]);
     assert.deepEqual(reqs, [
-      { conductor_id: "c2", solicitud_id: "s1" },
-      { conductor_id: "c5", solicitud_id: "s1" },
+      { solicitud_id: "s1", estado_temporal: "LIBERADO" },
+      { solicitud_id: "s1", estado_temporal: "LIBERADO" },
     ]);
   });
 
   describe("reserva de un conductor en M4 (antes de ofertarle)", () => {
-    test("hacia M4 viaja solo conductor_id, con una clave de idempotencia estable", async () => {
+    test("hacia M4 viaja solicitud_id y estado_temporal RESERVADO, con una clave de idempotencia estable", async () => {
       const reqs = [];
       const notif = crear({ clienteM4: { post: async (ruta, cuerpo, op) => { reqs.push({ ruta, cuerpo, clave: op.claveIdempotencia }); } } });
       assert.equal(await notif.reservarConductor({ solicitudId: "s1", conductorId: "c1" }), true);
-      assert.deepEqual(reqs, [{ ruta: "/m4/reserva", cuerpo: { conductor_id: "c1" }, clave: "reservar:s1:c1" }]);
+      assert.deepEqual(reqs, [{ ruta: "/m4/reserva", cuerpo: { solicitud_id: "s1", estado_temporal: "RESERVADO" }, clave: "reservar:s1:c1" }]);
     });
 
     test("409 de M4 (otra solicitud lo reservó antes) = no reservado, sin lanzar error", async () => {
@@ -75,7 +75,8 @@ describe("Avisos a M3, M4 y M6 (contrato v1.5.3)", () => {
   });
 
   test("si falla con alguno, el error indica cuáles SÍ se liberaron", async () => {
-    const clienteM4 = { post: async (ruta, cuerpo) => { if (cuerpo.conductor_id === "c2") throw new Error("M4 caído"); } };
+    let llamadas = 0;
+    const clienteM4 = { post: async () => { llamadas += 1; if (llamadas === 2) throw new Error("M4 caído"); } };
     await assert.rejects(
       () => crear({ clienteM4 }).liberarConductores([
         { solicitudId: "s", conductorId: "c1" },

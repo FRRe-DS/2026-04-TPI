@@ -1,0 +1,6 @@
+Sondas de salud de G14 (blackbox dentro de la instancia, cada ~15 s), por corrida de k6
+corrida | sondas OK | duración máx. de la sonda
+g14-50vus | 22/22 | 3.4 ms
+g14-100vus | 20/20 | 5.8 ms
+g14-500vus | 22/22 | 44.2 ms
+g14-1000vus | 15/21 | 4,1 s

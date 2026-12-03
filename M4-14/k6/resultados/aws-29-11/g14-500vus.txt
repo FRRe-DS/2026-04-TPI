@@ -1,0 +1,62 @@
+
+
+  █ THRESHOLDS 
+
+    http_req_duration
+    ✗ 'p(95)<1000' p(95)=1m0s
+
+      {name:cercanos}
+      ✗ 'p(95)<1000' p(95)=1m0s
+
+      {name:estado-operativo}
+      ✓ 'p(95)<1000' p(95)=320.01ms
+
+      {name:estimacion}
+      ✓ 'p(95)<1000' p(95)=311.02ms
+
+      {name:reserva}
+      ✓ 'p(95)<1000' p(95)=341.57ms
+
+      {name:ubicacion}
+      ✓ 'p(95)<1000' p(95)=332.45ms
+
+    http_req_failed
+    ✗ 'rate<0.01' rate=8.17%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 3912   34.016549/s
+    checks_succeeded...: 91.82% 3592 out of 3912
+    checks_failed......: 8.17%  320 out of 3912
+
+    ✓ ubicacion 200
+    ✓ estado 200
+    ✗ cercanos 200
+      ↳  47% — ✓ 290 / ✗ 320
+    ✓ reserva 200
+    ✓ estimacion 200
+
+    HTTP
+    http_req_duration..............: avg=8.29s    min=186.21ms med=220.01ms p(90)=55.38s   p(95)=1m0s     p(99)=1m0s     max=1m0s    
+      { expected_response:true }...: avg=3.69s    min=186.21ms med=217.87ms p(90)=415.54ms p(95)=43.48s   p(99)=58.25s   max=59.98s  
+      { name:cercanos }............: avg=51.95s   min=2.17s    med=1m0s     p(90)=1m0s     p(95)=1m0s     p(99)=1m0s     max=1m0s    
+      { name:estado-operativo }....: avg=232.81ms min=186.21ms med=215.92ms p(90)=278.97ms p(95)=320.01ms p(99)=539.77ms max=660.63ms
+      { name:estimacion }..........: avg=223.28ms min=187.39ms med=210.13ms p(90)=251.48ms p(95)=311.02ms p(99)=461.24ms max=584.6ms 
+      { name:reserva }.............: avg=240.43ms min=194.28ms med=221.82ms p(90)=291.38ms p(95)=341.57ms p(99)=475.9ms  max=660.65ms
+      { name:ubicacion }...........: avg=234.61ms min=186.94ms med=217.22ms p(90)=279.89ms p(95)=332.45ms p(99)=538.44ms max=722.3ms 
+    http_req_failed................: 8.17%  320 out of 3912
+    http_reqs......................: 3912   34.016549/s
+
+    EXECUTION
+    iteration_duration.............: avg=54.08s   min=4.17s    med=1m2s     p(90)=1m2s     p(95)=1m2s     p(99)=1m2s     max=1m2s    
+    iterations.....................: 604    5.252044/s
+    vus............................: 2      min=2           max=500
+    vus_max........................: 500    min=500         max=500
+
+    NETWORK
+    data_received..................: 4.1 MB 36 kB/s
+    data_sent......................: 1.2 MB 10 kB/s
+
+
+

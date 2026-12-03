@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conductores disponibles</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 20px;
+    display: grid;
+    place-items: center;
+    background: #e9eaf3;
+    font-family: Arial, sans-serif;
+    color: #17115f;
+}
+
+.panel {
+    width: min(1400px, 100%);
+    height: min(760px, calc(100vh - 40px));
+    min-height: 600px;
+    padding: 26px;
+    background: #17115f;
+    border-radius: 30px;
+    display: grid;
+    grid-template-columns: 410px 1fr;
+    gap: 26px;
+    box-shadow: 0 20px 50px #17115f25;
+}
+
+.lateral {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.cabecera {
+    padding: 20px 25px 28px;
+    text-align: center;
+    color: white;
+}
+
+h1 {
+    font-size: 62px;
+    margin: 0 0 28px;
+}
+
+.cabecera p {
+    font-size: 17px;
+    font-weight: bold;
+    margin: 0 0 20px;
+}
+
+.filtros {
+    display: flex;
+    gap: 12px;
+}
+
+button {
+    flex: 1;
+    padding: 13px;
+    border: 2px solid white;
+    border-radius: 25px;
+    background: transparent;
+    color: white;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+button.activo,
+button:hover {
+    background: white;
+    color: #17115f;
+}
+
+.estadisticas {
+    flex: 1;
+    padding: 28px;
+    background: #fffff3;
+    border-radius: 0 0 0 25px;
+}
+
+.estado {
+    display: flex;
+    justify-content: space-between;
+    font-size: 15px;
+    color: #68718a;
+    margin-bottom: 20px;
+}
+
+.punto {
+    color: #20b76a;
+}
+
+.total {
+    padding: 22px 25px;
+    border-radius: 20px;
+    background: #17115f;
+    color: white;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: bold;
+    font-size: 18px;
+}
+
+.total strong {
+    font-size: 60px;
+}
+
+.contadores {
+    display: flex;
+    gap: 14px;
+    margin-top: 16px;
+}
+
+.tarjeta {
+    flex: 1;
+    padding: 18px 20px;
+    border: 2px solid #17115f;
+    border-radius: 20px;
+}
+
+.tarjeta b {
+    font-size: 15px;
+}
+
+.tarjeta strong {
+    display: block;
+    font-size: 48px;
+    margin-top: 5px;
+}
+
+.mapa {
+    position: relative;
+    min-width: 0;
+    border-radius: 17px;
+    overflow: hidden;
+}
+
+#mapa {
+    position: absolute;
+    inset: 0;
+}
+
+.leyenda {
+    position: absolute;
+    z-index: 500;
+    bottom: 15px;
+    left: 15px;
+    padding: 11px 16px;
+    border-radius: 20px;
+    background: white;
+    font-size: 13px;
+    font-weight: bold;
+}
+
+.leyenda span {
+    margin-right: 12px;
+}
+
+.azul {
+    color: #3478ff;
+}
+
+.rojo {
+    color: #f04b40;
+}
+
+.marcador {
+    width: 18px;
+    height: 29px;
+    border: 2px solid white;
+    border-radius: 7px;
+    background: #3478ff;
+    box-shadow: 0 1px 4px #0005;
+}
+
+.marcador.moto {
+    width: 11px;
+    height: 24px;
+    background: #f04b40;
+    border-radius: 6px;
+}
+
+.leaflet-div-icon {
+    background: none;
+    border: 0;
+}
+
+@media(max-width: 760px) {
+
+    body {
+        padding: 0;
+    }
+
+    .panel {
+        width: 100%;
+        height: 100vh;
+        min-height: 0;
+        padding: 12px;
+        border-radius: 0;
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+        gap: 12px;
+    }
+
+    .cabecera {
+        padding: 12px;
+    }
+
+    h1 {
+        font-size: 40px;
+        margin-bottom: 12px;
+    }
+
+    .cabecera p {
+        font-size: 15px;
+        margin-bottom: 12px;
+    }
+
+    button {
+        padding: 10px;
+        font-size: 13px;
+    }
+
+    .estadisticas {
+        padding: 14px;
+    }
+
+    .estado {
+        font-size: 12px;
+        margin-bottom: 12px;
+    }
+
+    .total {
+        padding: 10px 16px;
+        font-size: 15px;
+    }
+
+    .total strong {
+        font-size: 38px;
+    }
+
+    .contadores {
+        gap: 10px;
+        margin-top: 12px;
+    }
+
+    .tarjeta {
+        padding: 9px 14px;
+    }
+
+    .tarjeta b {
+        font-size: 13px;
+    }
+
+    .tarjeta strong {
+        font-size: 32px;
+    }
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="panel">
+
+    <section class="lateral">
+
+        <header class="cabecera">
+
+            <h1>Módulo 4</h1>
+
+            <p>Vehículos disponibles</p>
+
+            <div class="filtros">
+                <button id="btnMotos" class="activo">Motos</button>
+                <button id="btnAutos" class="activo">Autos</button>
+            </div>
+
+        </header>
+
+        <div class="estadisticas">
+
+            <div class="estado">
+                <span><span class="punto">●</span> En vivo</span>
+                <span id="actualizado">Esperando datos...</span>
+            </div>
+
+            <div class="total">
+                Total disponibles
+                <strong id="total">0</strong>
+            </div>
+
+            <div class="contadores">
+
+                <div class="tarjeta">
+                    <b class="azul">■ Autos</b>
+                    <strong id="autos">0</strong>
+                </div>
+
+                <div class="tarjeta">
+                    <b class="rojo">■ Motos</b>
+                    <strong id="motos">0</strong>
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+    <div class="mapa">
+
+        <div id="mapa"></div>
+
+        <div class="leyenda">
+            <span class="azul">■ Auto</span>
+            <span class="rojo">■ Moto</span>
+        </div>
+
+    </div>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+const mapa = L.map('mapa', {
+    minZoom: 3,
+    maxZoom: 16
+}).setView([-27.451, -58.986], 14);
+
+L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    {
+        maxZoom: 16,
+        minZoom: 3,
+        attribution: '&copy; Esri'
+    }
+).addTo(mapa);
+
+const marcadores = {};
+
+let verAutos = true;
+let verMotos = true;
+let centrado = false;
+
+function actualizarMapa(conductores) {
+
+    let autos = 0;
+    let motos = 0;
+
+    const actuales = new Set();
+
+    conductores.forEach(c => {
+
+        const id = String(c.conductor_id);
+        const tipo = c.tipo_vehiculo;
+        const lat = Number(c.latitud);
+        const lon = Number(c.longitud);
+
+        if (
+            !['AUTO', 'MOTO'].includes(tipo) ||
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lon) ||
+            lat < -90 || lat > 90 ||
+            lon < -180 || lon > 180
+        ) return;
+
+        actuales.add(id);
+
+        if (tipo === 'AUTO') autos++;
+        else motos++;
+
+        const clase = tipo === 'AUTO' ? 'auto' : 'moto';
+
+        // CREAR MARCADOR
+        if (!marcadores[id]) {
+
+            marcadores[id] = {
+                tipo: tipo,
+
+                marker: L.marker([lat, lon], {
+                    icon: L.divIcon({
+                        className: '',
+                        html: `<div class="marcador ${clase}"></div>`,
+                        iconSize: tipo === 'AUTO' ? [18, 29] : [11, 24],
+                        iconAnchor: tipo === 'AUTO' ? [9, 14] : [5, 12]
+                    })
+                })
+            };
+        }
+
+        const dato = marcadores[id];
+
+        dato.marker.setLatLng([lat, lon]);
+
+        if (dato.tipo !== tipo) {
+
+            dato.tipo = tipo;
+
+            dato.marker.setIcon(L.divIcon({
+                className: '',
+                html: `<div class="marcador ${clase}"></div>`,
+                iconSize: tipo === 'AUTO' ? [18, 29] : [11, 24],
+                iconAnchor: tipo === 'AUTO' ? [9, 14] : [5, 12]
+            }));
+        }
+
+        // MOSTRAR U OCULTAR SEGÚN FILTRO
+        const visible =
+            (tipo === 'AUTO' && verAutos) ||
+            (tipo === 'MOTO' && verMotos);
+
+        if (visible && !mapa.hasLayer(dato.marker)) {
+            dato.marker.addTo(mapa);
+        }
+
+        if (!visible && mapa.hasLayer(dato.marker)) {
+            mapa.removeLayer(dato.marker);
+        }
+
+        // CENTRAR UNA SOLA VEZ
+        if (!centrado) {
+            mapa.setView([lat, lon], 14);
+            centrado = true;
+        }
+
+    });
+
+    // ELIMINAR CONDUCTORES QUE YA NO ESTÁN DISPONIBLES
+    Object.keys(marcadores).forEach(id => {
+
+        if (!actuales.has(id)) {
+
+            mapa.removeLayer(marcadores[id].marker);
+
+            delete marcadores[id];
+        }
+
+    });
+
+    // ACTUALIZAR CONTADORES
+    document.getElementById('total').textContent = autos + motos;
+    document.getElementById('autos').textContent = autos;
+    document.getElementById('motos').textContent = motos;
+
+    document.getElementById('actualizado').textContent =
+        'Actualizado ahora';
+}
+
+
+// FILTRO DE AUTOS
+document.getElementById('btnAutos').onclick = function () {
+    verAutos = !verAutos;
+    this.classList.toggle('activo', verAutos);
+    actualizar();
+};
+
+
+// FILTRO DE MOTOS
+document.getElementById('btnMotos').onclick = function () {
+    verMotos = !verMotos;
+    this.classList.toggle('activo', verMotos);
+    actualizar();
+};
+
+
+// CONSULTAR API
+async function actualizar() {
+    try {
+        const respuesta = await fetch('/api/v1/conductores');
+
+        if (!respuesta.ok) {
+            throw new Error('Error al consultar el endpoint');
+        }
+
+        const datos = await respuesta.json();
+
+        actualizarMapa(datos.conductores || []);
+
+    } catch (error) {
+
+        console.error('Error al obtener conductores:', error);
+
+        document.getElementById('actualizado').textContent =
+            'Error de conexión';
+    }
+}
+
+
+actualizar();
+
+setInterval(actualizar, 2000);
+
+</script>
+</body>
+</html>
