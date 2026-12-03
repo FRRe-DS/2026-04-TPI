@@ -5,13 +5,13 @@ Guía para arrancar **M5 – Solicitudes y Despacho** sin `arrancar-todo.bat`, e
 > En PowerShell, `npm` puede fallar con *"la ejecución de scripts está deshabilitada"* porque intenta usar `npm.ps1`.
 > En esta guía se usa **`npm.cmd`**. Si trabajás en `cmd.exe`, `npm` funciona igual.
 
-**Orden resumido:** Docker → Keycloak → mocks → backend → frontend.
+**Orden resumido:** Docker → Keycloak → mocks → M4 real → backend → frontend.
 
 ## Requisitos
 
 - Node.js **20.6 o superior** (el front se arranca con `--env-file`).
 - Docker Desktop iniciado.
-- Puertos libres: 3001, 3005, 3306, 5672, 6379, 8081, 8082, 8088, 8089, 3003, 3004, 3006, 3007 y 3999.
+- Puertos libres: 3000, 3001, 3005, 3306, 5672, 6379, 8081, 8082, 8088, 8089, 3003, 3004, 3006, 3007 y 3999.
 - Haber ejecutado la sección 3 al menos una vez.
 
 ---
@@ -24,7 +24,9 @@ Guía para arrancar **M5 – Solicitudes y Despacho** sin `arrancar-todo.bat`, e
 | RabbitMQ | 5672 / 15672 | contenedor `despacho_rabbitmq` |
 | Redis | 6379 | contenedor `despacho_redis` |
 | Keycloak | 8081 | contenedor `keycloak` |
-| Mocks M2–M9 + control | 8082, 3003, 3004, 3006, 3007, 8088, 8089, 3999 | `node levantar-mocks.js` |
+| Mocks M2, M3, M6–M9 + control | 8082, 3003, 3006, 3007, 8088, 8089, 3999 | `node levantar-mocks.js` |
+| M4 real (incluido en `M4-14/`) | 3000 | `cd M4-14` y `npm.cmd start` |
+| Mock alternativo de M4 | 3004 | `node levantar-mocks.js` (misma terminal que los mocks) |
 | Backend M5 | 3001 | `npm.cmd start` |
 | Frontend / BFF | 3005 | `node --env-file=front/.env front/servidor.js` |
 
@@ -47,6 +49,7 @@ Podés tomar los valores de `.env.example`, `front/.env.example` y `bd/.env.exam
 - `JWT_AUDIENCE=m5-g04`.
 - Con los mocks locales: `M2_MODO_TOKENS=hs256` y `M2_CLAVE_TOKENS` con valor.
 - Cliente M2M: `M5_SERVICE_CLIENT_ID=m3-mock-client` y `M5_SERVICE_CLIENT_SECRET=m3-mock-secret` (lo crea `levantar-mocks.js`).
+- M4: `M4_URL=http://127.0.0.1:3000` con el M4 real de `M4-14/`, o `M4_URL=http://127.0.0.1:3004` con el mock. Las rutas `/api/v1/...` de `.env.example` sirven para ambos.
 
 > Los `.env` están en `.gitignore`. No los subas al repo.
 
@@ -62,6 +65,10 @@ Desde la raíz:
 npm.cmd install
 cd front
 npm.cmd install
+cd ..
+cd M4-14
+npm.cmd install
+npm.cmd run build
 cd ..
 ```
 
@@ -134,7 +141,7 @@ Si preferís configurar Keycloak a mano, seguí `docs/keycloak.md`.
 
 ## 4. Arranque manual (día a día)
 
-Abrí **cuatro terminales** en la raíz del repo.
+Abrí **cinco terminales** en la raíz del repo.
 
 ### Terminal 1 — Infraestructura
 
@@ -143,7 +150,7 @@ docker compose -f bd/docker-compose.yml up -d
 docker start keycloak
 ```
 
-### Terminal 2 — Mocks M2–M9
+### Terminal 2 — Mocks M2, M3, M6–M9
 
 ```powershell
 node levantar-mocks.js

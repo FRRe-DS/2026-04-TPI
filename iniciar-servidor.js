@@ -129,8 +129,9 @@ function sincronizarEnv() {
   fijar(root, 'M2_URL', 'http://127.0.0.1:8082', (v) =>
     vacio(v) || v === 'http://localhost:3002' || urlLocal(8082)(v));
   fijar(root, 'M3_URL', 'http://127.0.0.1:3003', urlLocal(3003));
-  fijar(root, 'M4_URL', 'http://127.0.0.1:3000', (v) =>
-    vacio(v) || v === 'http://localhost:3004' || v === 'http://127.0.0.1:3004');
+  // Por defecto se usa el mock local (3004). Si se configura el M4 real en
+  // otro puerto, se respeta el valor elegido: solo se completa si está vacío.
+  fijar(root, 'M4_URL', 'http://127.0.0.1:3004', vacio);
   fijar(root, 'M6_URL', 'http://127.0.0.1:3006', urlLocal(3006));
   fijar(root, 'M7_URL', 'http://127.0.0.1:3007', urlLocal(3007));
   fijar(root, 'M8_URL', 'http://127.0.0.1:8088', (v) =>
