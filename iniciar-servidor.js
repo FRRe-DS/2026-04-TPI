@@ -598,7 +598,8 @@ function verificarHttp(puerto, ruta) {
     const intentosSalud = 60;
     for (let i = 1; i <= intentosSalud; i++) {
       okBack = await verificarHttp(3001, '/health');
-      okFront = await verificarHttp(3005, '/api/health');
+      // /api/health del BFF consulta al backend; no hacerlo hasta que M5 esté listo evita un ECONNREFUSED transitorio.
+      okFront = okBack && await verificarHttp(3005, '/api/health');
       if (okBack && okFront) {
         console.log('  - Backend (3001) y Frontend BFF (3005) respondiendo correctamente.');
         break;
