@@ -962,6 +962,7 @@ function crearPrisma() {
     password: process.env.DB_PASSWORD || "password",
     database: process.env.DB_NAME || "despacho",
     connectionLimit: Number(process.env.DB_CONNECTION_LIMIT) || 5,
+    allowPublicKeyRetrieval: true,
   });
   return new PrismaClient({ adapter });
 }
