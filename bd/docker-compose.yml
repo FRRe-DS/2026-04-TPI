@@ -8,3 +8,27 @@ services:
       MYSQL_DATABASE: despacho
     ports:
       - "3306:3306"
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: despacho_rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: m6
+      RABBITMQ_DEFAULT_PASS: m6
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  redis:
+    image: redis:7-alpine
+    container_name: despacho_redis
+    ports:
+      - "6379:6379"
+
+volumes:
+  rabbitmq_data:

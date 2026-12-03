@@ -1,14 +1,22 @@
 // Historial de la solicitud: tipos que el contrato v1.5.3 (EventoAuditoria) define y el enum de la base
-// (TipoEvento) no tiene: ERROR_INTEGRACION, VIAJE_CANCELADO. Para no tocar el esquema de la base se
-// guardan con un tipo interno y un prefijo fijo en `detalle`; mapEventoContrato (src/main.js) los traduce.
+// (TipoEvento) no tiene: ERROR_INTEGRACION, VIAJE_CANCELADO, CONDUCTOR_ASIGNADO y VIAJE_CREADO. Para no
+// tocar el esquema de la base se guardan con un tipo interno y un prefijo fijo en `detalle`;
+// tipoEventoContrato (usado por mapEventoContrato y rutasConsulta) los traduce.
 "use strict";
 
 const PREFIJO_ERROR_INTEGRACION = "Error de integración";
 const PREFIJO_VIAJE_CANCELADO = "Viaje cancelado";
+const PREFIJO_CONDUCTOR_ASIGNADO = "Conductor asignado";
+const PREFIJO_VIAJE_CREADO = "Viaje creado";
 const MARCA_NO_REINTENTABLE = "(no reintentable)";
 
 const esErrorIntegracion = (detalle) => typeof detalle === "string" && detalle.startsWith(PREFIJO_ERROR_INTEGRACION);
 const esViajeCancelado = (detalle) => typeof detalle === "string" && detalle.startsWith(PREFIJO_VIAJE_CANCELADO);
+const esConductorAsignado = (detalle) => typeof detalle === "string" && detalle.startsWith(PREFIJO_CONDUCTOR_ASIGNADO);
+const esViajeCreado = (detalle) => typeof detalle === "string" && detalle.startsWith(PREFIJO_VIAJE_CREADO);
+
+const detalleConductorAsignado = (conductorId) => `${PREFIJO_CONDUCTOR_ASIGNADO}: ${String(conductorId)}`;
+const detalleViajeCreado = (viajeId) => `${PREFIJO_VIAJE_CREADO}: ${String(viajeId)}`;
 
 // destino: "m3" | "m4" | "m6" | "m8". Sin datos personales ni coordenadas: solo el mensaje del error.
 function detalleErrorIntegracion({ destino, mensaje, noReintentar = false }) {
@@ -33,12 +41,14 @@ function esErrorNoReintentable(detalle) {
 }
 
 // Traduce un evento guardado al `tipo` de EventoAuditoria del contrato. El historial devuelve los tipos
-// que M5 genera: SOLICITUD_CREADA, BUSQUEDA_INICIADA/AGOTADA, OFERTA_*, SOLICITUD_CANCELADA,
-// VIAJE_CANCELADO y ERROR_INTEGRACION.
+// que M5 genera: SOLICITUD_CREADA, BUSQUEDA_INICIADA/AGOTADA, OFERTA_*, CONDUCTOR_ASIGNADO,
+// SOLICITUD_CANCELADA, VIAJE_CREADO, VIAJE_CANCELADO y ERROR_INTEGRACION.
 function tipoEventoContrato(evento) {
   const detalle = evento?.detalle;
   if (esErrorIntegracion(detalle)) return "ERROR_INTEGRACION";
   if (esViajeCancelado(detalle)) return "VIAJE_CANCELADO";
+  if (esConductorAsignado(detalle)) return "CONDUCTOR_ASIGNADO";
+  if (esViajeCreado(detalle)) return "VIAJE_CREADO";
   switch (evento?.tipo) {
     case "SOLICITUD_CREADA": return "SOLICITUD_CREADA";
     case "BUSQUEDA":
@@ -62,6 +72,10 @@ module.exports = {
   MARCA_NO_REINTENTABLE,
   esErrorIntegracion,
   esViajeCancelado,
+  esConductorAsignado,
+  esViajeCreado,
   detalleErrorIntegracion,
+  detalleConductorAsignado,
+  detalleViajeCreado,
   registrarErrorIntegracion,
 };

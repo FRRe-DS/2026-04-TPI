@@ -198,6 +198,45 @@ describe("Avisos a M3, M4 y M6 (contrato v1.5.3)", () => {
       );
     });
 
+    test("registra VIAJE_CREADO con el id que devolvió M6", async () => {
+      const eventos = [];
+      const notif = crear({
+        clienteM6: { post: async () => ({ id: "trip-9" }) },
+        obtenerVehiculoConductor: async () => ({ vehiculoId: "veh-7" }),
+        solicitudes: { actualizarViajeM6: async () => ({ count: 1 }) },
+        registrarViajeCreado: async (datos) => { eventos.push(datos); },
+      });
+      assert.equal(await notif.conductorAsignado(completo()), "trip-9");
+      assert.deepEqual(eventos, [{ solicitudId: "s1", conductorId: "c1", viajeId: "trip-9" }]);
+    });
+
+    test("un reintento de M6 con el mismo viaje ya guardado no vuelve a registrar el evento", async () => {
+      const eventos = [];
+      const notif = crear({
+        clienteM6: { post: async () => ({ id: "trip-9" }) },
+        obtenerVehiculoConductor: async () => ({ vehiculoId: "veh-7" }),
+        solicitudes: {
+          actualizarViajeM6: async () => ({ count: 0 }),
+          obtenerDatosViaje: async () => ({ viajeId: "trip-9" }),
+        },
+        registrarViajeCreado: async (datos) => { eventos.push(datos); },
+      });
+      assert.equal(await notif.conductorAsignado(completo()), "trip-9");
+      assert.equal(eventos.length, 0);
+    });
+
+    test("un count 0 con otro viaje sí se considera fallo de persistencia", async () => {
+      const notif = crear({
+        clienteM6: { post: async () => ({ id: "trip-9" }) },
+        obtenerVehiculoConductor: async () => ({ vehiculoId: "veh-7" }),
+        solicitudes: {
+          actualizarViajeM6: async () => ({ count: 0 }),
+          obtenerDatosViaje: async () => ({ viajeId: "trip-anterior" }),
+        },
+      });
+      await assert.rejects(() => notif.conductorAsignado(completo()), /No se pudo guardar el viaje/);
+    });
+
     test("ya no encola eventos para M8 al asignar (M8 se avisa en la aceptación)", async () => {
       assert.equal(crear().encolarEventosM8, undefined);
     });

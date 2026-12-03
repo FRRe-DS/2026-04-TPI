@@ -56,11 +56,24 @@ function sincronizarEnv() {
     return encontrada ? encontrada.slice(k.length + 1).trim() : '';
   };
   const fijar = (lineas, k, v, condicion = () => true) => {
-    const i = lineas.findIndex((l) => l.startsWith(k + '='));
-    const actual = i >= 0 ? lineas[i].slice(k.length + 1).trim() : '';
-    if (condicion(actual)) {
-      if (i >= 0) lineas[i] = k + '=' + v;
-      else lineas.push(k + '=' + v);
+    const indices = [];
+    for (let idx = 0; idx < lineas.length; idx += 1) {
+      if (lineas[idx].startsWith(k + '=')) indices.push(idx);
+    }
+    const actual = indices.length > 0 ? lineas[indices[indices.length - 1]].slice(k.length + 1).trim() : '';
+    const valorFinal = condicion(actual) ? v : actual;
+    if (indices.length > 0) {
+      lineas[indices[0]] = k + '=' + valorFinal;
+      for (let j = indices.length - 1; j >= 1; j -= 1) {
+        lineas.splice(indices[j], 1);
+      }
+    } else if (condicion(actual)) {
+      lineas.push(k + '=' + v);
+    }
+  };
+  const quitar = (lineas, k) => {
+    for (let idx = lineas.length - 1; idx >= 0; idx -= 1) {
+      if (lineas[idx].startsWith(k + '=')) lineas.splice(idx, 1);
     }
   };
 
@@ -105,21 +118,57 @@ function sincronizarEnv() {
   fijar(root, 'JWT_CLAIM_IDENTIDAD', 'sub', vacio);
   fijar(root, 'JWT_CLAIM_ROLES', 'realm_access.roles', vacio);
   fijar(root, 'JWT_CLAIM_CONDUCTOR', 'conductor_id', vacio);
+  // La audiencia es obligatoria en el verificador y debe coincidir con el claim `aud`.
+  fijar(root, 'JWT_AUDIENCE', 'm5-g04', (v) =>
+    vacio(v) || v === 'account' || v === 'grupo-04' || v === 'm5-g04');
+  // Los mocks locales escuchan en 127.0.0.1; migrar solo URLs locales conocidas.
+  const urlLocal = (puerto) => (v) =>
+    vacio(v) || v === 'http://localhost:' + puerto || v === 'http://127.0.0.1:' + puerto;
   // M2: con el mock local no valida el token, pero el backend necesita poder emitirlo.
   // Los mocks locales escuchan en 8082/8088/8089, no en 3002/3008.
-  fijar(root, 'M2_URL', 'http://localhost:8082', (v) => v === 'http://localhost:3002' || vacio(v));
-  fijar(root, 'M8_URL', 'http://localhost:8088', (v) => v === 'http://localhost:3008' || vacio(v));
-  fijar(root, 'M9_URL', 'http://localhost:8089', vacio);
+  fijar(root, 'M2_URL', 'http://127.0.0.1:8082', (v) =>
+    vacio(v) || v === 'http://localhost:3002' || urlLocal(8082)(v));
+  fijar(root, 'M3_URL', 'http://127.0.0.1:3003', urlLocal(3003));
+  fijar(root, 'M4_URL', 'http://127.0.0.1:3004', urlLocal(3004));
+  fijar(root, 'M6_URL', 'http://127.0.0.1:3006', urlLocal(3006));
+  fijar(root, 'M7_URL', 'http://127.0.0.1:3007', urlLocal(3007));
+  fijar(root, 'M8_URL', 'http://127.0.0.1:8088', (v) =>
+    vacio(v) || v === 'http://localhost:3008' || urlLocal(8088)(v));
+  fijar(root, 'M9_URL', 'http://127.0.0.1:8089', urlLocal(8089));
   fijar(root, 'M2_MODO_TOKENS', 'hs256', vacio);
   fijar(root, 'M2_CLAVE_TOKENS', 'clave-desarrollo-m2-2026', vacio);
   fijar(root, 'M2_EMISOR_TOKENS', 'm1-identidad', vacio);
   fijar(root, 'M2_AUDIENCIA_TOKENS', 'm2-clientes', vacio);
   fijar(root, 'M2_CAMPO_ROLES', 'roles', vacio);
   fijar(root, 'M5_SERVICE_SUB', 'm5-solicitudes', vacio);
-  fijar(root, 'M6_RABBITMQ_URL', '', (v) => v === 'amqp://m6:m6@localhost:5672');
+  fijar(root, 'M6_RABBITMQ_URL', 'amqp://m6:m6@localhost:5672', vacio);
+
+  // Rutas del contrato v1.5.3. Si el .env local conserva una ruta legacy de los
+  // mocks viejos, se migra; una ruta distinta elegida a mano se respeta.
+  fijar(root, 'M3_RUTA_ENVIAR_OFERTAS', '/api/v1/solicitudes/ofertas/lotes', (v) =>
+    vacio(v) || v === '/api/v1/integration/m5/offers' || v === '/offers');
+  // El OpenAPI declara /conductores/{id_conductor}/estado; M5 usa esta variante
+  // con /api/v1 y {id}. El mock acepta las dos.
+  fijar(root, 'M3_RUTA_ESTADO_CONDUCTOR', '/api/v1/conductores/{id}/estado', (v) =>
+    vacio(v) || v === '/api/v1/integration/drivers/dispatch-info' ||
+    v === '/conductores/{id_conductor}/estado' || v === '/conductores/{id}/estado');
+  quitar(root, 'M3_RUTA_CONDUCTOR_DETALLE');
+  fijar(root, 'M4_RUTA_BUSCAR', '/conductores/cercanos', (v) =>
+    vacio(v) || v === '/api/v1/conductores/cercanos');
+  fijar(root, 'M4_RUTA_ESTIMACION', '/rutas/estimacion', (v) =>
+    vacio(v) || v === '/api/v1/rutas/estimacion');
+  fijar(root, 'M4_RUTA_RESERVAR', '/reserva', (v) =>
+    vacio(v) || v === '/api/v1/reserva');
+  fijar(root, 'M4_RUTA_LIBERAR', '/api/v1/liberacion', (v) =>
+    vacio(v) || v === '/liberar' || v === '/api/v1/liberar');
+  fijar(root, 'M6_RUTA_CREAR_VIAJE', '/api/v1/trips', (v) =>
+    vacio(v) || v === '/trips');
+  fijar(root, 'M7_RUTA_ESTIMACION', '/api/v1/tarifas/estimaciones', (v) =>
+    vacio(v) || v === '/tarifas/estimaciones');
 
   fijar(front, 'FRONT_PORT', '3005', vacio);
-  fijar(front, 'API_URL', 'http://localhost:3001');
+  fijar(front, 'API_URL', 'http://127.0.0.1:3001', (v) =>
+    vacio(v) || v === 'http://localhost:3001' || v === 'http://127.0.0.1:3001');
   fijar(front, 'INTERNAL_API_TOKEN', token, (v) => v !== token);
   fijar(front, 'KEYCLOAK_URL', 'http://localhost:8081');
   fijar(front, 'KEYCLOAK_REALM', 'ds-2026-realm');
@@ -127,6 +176,29 @@ function sincronizarEnv() {
 
   fs.writeFileSync('.env', root.join('\n').replace(/\n+$/, '') + '\n');
   fs.writeFileSync('front/.env', front.join('\n').replace(/\n+$/, '') + '\n');
+}
+
+// Falla temprano y con un mensaje accionable si el backend no podría arrancar.
+function validarConfiguracion() {
+  const lineas = fs.readFileSync('.env', 'utf8').split(/\r?\n/);
+  const obtener = (k) => {
+    const encontrada = lineas.find((l) => l.startsWith(k + '='));
+    return encontrada ? encontrada.slice(k.length + 1).trim() : '';
+  };
+  const obligatorias = ['KEYCLOAK_URL', 'KEYCLOAK_REALM', 'JWT_AUDIENCE', 'INTERNAL_API_TOKEN'];
+  const faltantes = obligatorias.filter((k) => !obtener(k));
+  if (faltantes.length > 0) {
+    throw new Error(
+      'Faltan variables obligatorias en .env: ' + faltantes.join(', ') + '. ' +
+      'Revisá .env.example o volvé a ejecutar este arranque para regenerarlas.'
+    );
+  }
+  if (obtener('INTERNAL_API_TOKEN').length < 32) {
+    throw new Error('INTERNAL_API_TOKEN debe tener al menos 32 caracteres.');
+  }
+  if (!obtener('M3_RUTA_ENVIAR_OFERTAS') || !obtener('M4_RUTA_BUSCAR') || !obtener('M6_RUTA_CREAR_VIAJE')) {
+    throw new Error('Faltan rutas de integración en .env (M3, M4 o M6). Revisá .env.example.');
+  }
 }
 
 // Verifica Docker Desktop y levanta los contenedores de MySQL y Keycloak en el puerto 8081.
@@ -286,6 +358,105 @@ async function configurarKeycloak() {
     }
   }
 
+  // Garantiza que los access tokens incluyan `aud=m5-g04`, que el backend valida (C-02).
+  const asegurarAudiencia = async () => {
+    const nombreScope = 'm5-audience';
+    const mapper = {
+      name: 'm5-g04-audience',
+      protocol: 'openid-connect',
+      protocolMapper: 'oidc-audience-mapper',
+      config: {
+        'included.custom.audience': 'm5-g04',
+        'access.token.claim': 'true',
+        'id.token.claim': 'false',
+        'introspection.token.claim': 'true',
+        'userinfo.token.claim': 'false',
+      },
+    };
+
+    const scopesRes = await fetch(base + '/admin/realms/ds-2026-realm/client-scopes', { headers });
+    if (!scopesRes.ok) {
+      throw new Error('No se pudieron listar los client scopes (' + scopesRes.status + ')');
+    }
+    let scopes = await scopesRes.json();
+    let scope = Array.isArray(scopes) ? scopes.find((s) => s.name === nombreScope) : null;
+
+    if (!scope) {
+      const crear = await fetch(base + '/admin/realms/ds-2026-realm/client-scopes', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: nombreScope,
+          protocol: 'openid-connect',
+          attributes: { 'include.in.token.scope': 'true' },
+          protocolMappers: [mapper],
+        }),
+      });
+      if (!crear.ok && crear.status !== 409) {
+        throw new Error('No se pudo crear el client scope ' + nombreScope + ' (' + crear.status + ')');
+      }
+      const recarga = await fetch(base + '/admin/realms/ds-2026-realm/client-scopes', { headers });
+      scopes = await recarga.json();
+      scope = Array.isArray(scopes) ? scopes.find((s) => s.name === nombreScope) : null;
+    } else {
+      const detalle = await fetch(base + '/admin/realms/ds-2026-realm/client-scopes/' + scope.id, { headers });
+      const completo = detalle.ok ? await detalle.json() : scope;
+      const mappers = Array.isArray(completo.protocolMappers) ? completo.protocolMappers : [];
+      if (!mappers.some((m) => m.name === mapper.name)) {
+        const actualizar = await fetch(base + '/admin/realms/ds-2026-realm/client-scopes/' + scope.id, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ ...completo, protocolMappers: [...mappers, mapper] }),
+        });
+        if (!actualizar.ok) {
+          throw new Error('No se pudo actualizar el client scope ' + nombreScope + ' (' + actualizar.status + ')');
+        }
+      }
+    }
+
+    if (!scope || !scope.id) {
+      throw new Error('El client scope ' + nombreScope + ' no quedó disponible.');
+    }
+
+    // Como default del realm aplica a grupo-04 y al cliente de servicio de M3.
+    const defaultsRes = await fetch(base + '/admin/realms/ds-2026-realm/default-default-client-scopes', { headers });
+    const defaults = defaultsRes.ok ? await defaultsRes.json() : [];
+    const yaAsignado = Array.isArray(defaults) && defaults.some((s) => s.id === scope.id);
+    if (!yaAsignado) {
+      const asignar = await fetch(
+        base + '/admin/realms/ds-2026-realm/default-default-client-scopes/' + scope.id,
+        { method: 'PUT', headers }
+      );
+      if (!asignar.ok) {
+        throw new Error('No se pudo asignar el client scope ' + nombreScope + ' (' + asignar.status + ')');
+      }
+    }
+
+    // Refuerzo para clientes que ya existían antes de crear el scope.
+    for (const clientId of ['grupo-04', 'm3-mock-client']) {
+      const cliRes = await fetch(
+        base + '/admin/realms/ds-2026-realm/clients?clientId=' + clientId,
+        { headers }
+      );
+      if (!cliRes.ok) continue;
+      const lista = await cliRes.json();
+      const cliente = Array.isArray(lista) ? lista[0] : null;
+      if (!cliente || !cliente.id) continue;
+      const actualesRes = await fetch(
+        base + '/admin/realms/ds-2026-realm/clients/' + cliente.id + '/default-client-scopes',
+        { headers }
+      );
+      const actuales = actualesRes.ok ? await actualesRes.json() : [];
+      if (Array.isArray(actuales) && actuales.some((s) => s.id === scope.id)) continue;
+      await fetch(
+        base + '/admin/realms/ds-2026-realm/clients/' + cliente.id + '/default-client-scopes/' + scope.id,
+        { method: 'PUT', headers }
+      );
+    }
+  };
+
+  await asegurarAudiencia();
+
   const crearUsuario = async (username, password, rol) => {
     const uRes = await fetch(base + '/admin/realms/ds-2026-realm/users?username=' + username + '&exact=true', { headers });
     let users = await uRes.json();
@@ -370,6 +541,7 @@ function verificarHttp(puerto, ruta) {
 
     console.log('[2/7] Sincronizando archivos .env...');
     sincronizarEnv();
+    validarConfiguracion();
 
     console.log('[3/7] Verificando dependencias Node.js...');
     if (!fs.existsSync('node_modules')) execSync('npm install', { stdio: 'inherit' });
@@ -388,14 +560,37 @@ function verificarHttp(puerto, ruta) {
     abrirConsola('M5 - Backend (3001)', 'node src/main.js');
     abrirConsola('M5 - Frontend BFF (3005)', 'node --env-file=front/.env front/servidor.js');
 
-    for (let i = 0; i < 15; i++) {
-      const okBack = await verificarHttp(3001, '/health');
-      const okFront = await verificarHttp(3005, '/api/health');
+    let okBack = false;
+    let okFront = false;
+    // El backend abre la consola antes de conectar MySQL y Keycloak; en una
+    // primera ejecución puede tardar bastante más que 15 segundos.
+    const intentosSalud = 60;
+    for (let i = 1; i <= intentosSalud; i++) {
+      okBack = await verificarHttp(3001, '/health');
+      okFront = await verificarHttp(3005, '/api/health');
       if (okBack && okFront) {
         console.log('  - Backend (3001) y Frontend BFF (3005) respondiendo correctamente.');
         break;
       }
+      if (i === 1 || i % 5 === 0) {
+        console.log('  - Esperando servicios (' + i + '/' + intentosSalud + '): ' +
+          (!okBack ? 'falta backend 3001' : 'backend OK') + ', ' +
+          (!okFront ? 'falta frontend 3005' : 'frontend OK'));
+      }
       await sleep(1000);
+    }
+
+    if (!okBack || !okFront) {
+      const caidos = [
+        !okBack ? 'Backend M5 (3001)' : null,
+        !okFront ? 'Frontend BFF (3005)' : null,
+      ].filter(Boolean).join(' y ');
+      throw new Error(
+        'No respondió ' + caidos + ' después de ' + intentosSalud + ' segundos. ' +
+        'Abrí la consola "M5 - Backend (3001)" y revisá el error real (por ejemplo, MySQL/Keycloak ' +
+        'no disponibles o JWT_AUDIENCE vacío). El mensaje ECONNREFUSED del frontend significa que el ' +
+        'backend no está escuchando; no es un problema de los mocks.'
+      );
     }
 
     console.log('\n==================================================');

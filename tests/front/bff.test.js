@@ -486,28 +486,13 @@ describe('GET /api/solicitudes/pendientes (rol solicitud-be)', () => {
   });
 });
 
-describe('DELETE /api/solicitudes/:id (rol solicitud-be)', () => {
-  test('sin token → 401', async () => {
-    const r = await request(`${bffUrl}/api/solicitudes/${SOLICITUD_ID}`, {
-      method: 'DELETE',
-    });
-    assert.equal(r.status, 401);
-  });
-
-  test('rol incorrecto (clientes-be) → 403', async () => {
-    const r = await request(`${bffUrl}/api/solicitudes/${SOLICITUD_ID}`, {
-      method: 'DELETE',
-      headers: bearer(['clientes-be']),
-    });
-    assert.equal(r.status, 403);
-  });
-
-  test('rol solicitud-be → 200', async () => {
+describe('DELETE /api/solicitudes/:id (eliminado fuera de OpenAPI)', () => {
+  test('devuelve 404 porque la ruta fue retirada del contrato', async () => {
     const r = await request(`${bffUrl}/api/solicitudes/${SOLICITUD_ID}`, {
       method: 'DELETE',
       headers: bearer(['solicitud-be']),
     });
-    assert.equal(r.status, 200);
+    assert.equal(r.status, 404);
   });
 });
 

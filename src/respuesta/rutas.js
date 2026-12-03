@@ -1,11 +1,7 @@
-// M3 responde en POST /api/v1/offers/:offerId/driver-response con su contrato en inglés.
-// Las rutas /ofertas/:ofertaId/{responder,respuesta} se conservan como compatibilidad interna.
+// Recibe de M3 o de un conductor la respuesta a una oferta en POST /api/v1/ofertas/:ofertaId/responder.
 //
 // Es un ORQUESTADOR: no decide nada de negocio. Aplica los controles de seguridad en orden y
 // llama a procesarAceptacion o procesarRechazo; después traduce el resultado a HTTP.
-//
-// En la ruta M3, M5 obtiene solicitud_id desde la oferta y oculta ofertas ajenas con 404.
-// La aceptación/rechazo sigue pasando por los mismos flujos transaccionales e idempotentes.
 // Cualquier error inesperado va a next(error): el manejador final responde un 500 genérico.
 const express = require("express");
 const { ROLES, errores, asociarSolicitud } = require("../comun");
@@ -13,8 +9,6 @@ const {
   procesarAceptacion,
   verificarConductorDeOferta,
   esquemaParamsOferta,
-  esquemaParamsOfertaM3,
-  esquemaDecisionM3,
   esquemaRespuestaOferta,
 } = require("../asignacion");
 const { procesarRechazo } = require("./procesarRechazo");
@@ -24,57 +18,22 @@ const { estadoHttpRespuesta, cuerpoHttpRespuesta } = require("./resultadosRespue
 // oferta (por defecto, el claim configurado en JWT_CLAIM_CONDUCTOR).
 function crearRouterRespuesta({ deps, requerirRol, requerirScope, validar, resolverConductorId }) {
   const router = express.Router();
-  const autorizarM3 = typeof requerirScope === "function"
-    ? requerirScope("m5:offers:respond")
-    : requerirRol(ROLES.CONDUCTOR);
-
-  // Adaptador del contrato actual de M3 al modelo interno de respuesta de M5.
-  const responderDesdeM3 = async (req, res, next) => {
-    try {
-      const { offerId } = req.validado.params;
-      const { driverId, decision } = req.validado.body;
-      const claveIdempotencia = req.get("Idempotency-Key");
-      if (!claveIdempotencia || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claveIdempotencia)) {
-        throw errores.validacion([{ campo: "headers.Idempotency-Key", mensaje: "Idempotency-Key debe ser un UUID" }]);
-      }
-
-      const oferta = await deps.ofertas.obtenerPorId(offerId);
-      // El contrato M3 usa 404 tanto para ofertas inexistentes como ajenas.
-      if (!oferta || oferta.conductorId !== driverId) {
-        throw errores.noEncontrado("Oferta desconocida o no asignada al conductor");
-      }
-      asociarSolicitud(req, oferta.solicitudId);
-
-      const resultado = decision === "ACCEPTED"
-        ? await procesarAceptacion({ ofertaId: offerId, conductorId: driverId }, deps)
-        : await procesarRechazo({ ofertaId: offerId, conductorId: driverId }, deps);
-
-      if (resultado.resultado === "asignada" && !resultado.tripId) {
-        return res.status(503).json({ error: "La asignación quedó registrada, pero M5 no pudo confirmar el viaje en M6. M3 puede reintentar." });
-      }
-      if (resultado.resultado === "asignada") {
-        return res.status(200).json({ status: "ACCEPTED", tripId: resultado.tripId });
-      }
-      if (resultado.resultado === "rechazada") {
-        return res.status(200).json({ status: "REJECTED", tripId: null });
-      }
-
-      return res.status(estadoHttpRespuesta(resultado.resultado)).json(cuerpoHttpRespuesta(resultado));
-    } catch (error) {
-      return next(error);
-    }
+  // M3 llama con un JWT de servicio que tiene el scope pero no el claim conductor_id. Un conductor
+  // llama con su JWT de usuario. Se admite cualquiera de los dos; la pertenencia de la oferta se
+  // comprueba después contra el cuerpo (servicio) o contra el token (conductor).
+  const conScopeM3 = typeof requerirScope === "function" ? requerirScope("m5:offers:respond") : null;
+  const autorizarM3 = (req, res, next) => {
+    if (!req.identidad) return next(errores.noAutenticado());
+    if (!conScopeM3) return requerirRol(ROLES.CONDUCTOR)(req, res, next);
+    return conScopeM3(req, res, (error) => {
+      if (!error) return next();
+      return requerirRol(ROLES.CONDUCTOR)(req, res, next);
+    });
   };
+  const esServicioM3 = (identidad) => (identidad?.scopes || []).includes("m5:offers:respond");
 
   router.post(
-    "/offers/:offerId/driver-response",
-    autorizarM3,
-    validar({ params: esquemaParamsOfertaM3, body: esquemaDecisionM3 }),
-    responderDesdeM3
-  );
-
-  // Se conservan las rutas previas de M5 para no romper clientes existentes.
-  router.post(
-    ["/ofertas/:ofertaId/responder", "/ofertas/:ofertaId/respuesta"],
+    "/ofertas/:ofertaId/responder",
     autorizarM3,
     validar({ params: esquemaParamsOferta, body: esquemaRespuestaOferta }),
     async (req, res, next) => {
@@ -84,19 +43,18 @@ function crearRouterRespuesta({ deps, requerirRol, requerirScope, validar, resol
         const oferta = await deps.ofertas.obtenerPorId(ofertaId);
         if (!oferta) throw errores.noEncontrado("La oferta no existe");
 
-        //const conductorId = cuerpo.conductor_id;
-        //asociarSolicitud(req, oferta.solicitudId); // los logs de este pedido llevan el solicitudId
-        const conductorId = await verificarConductorDeOferta({
-          identidad: req.identidad,
-          oferta,
-          resolverConductorId,
-        });
+        const conductorId = esServicioM3(req.identidad)
+          ? cuerpo.conductor_id
+          : await verificarConductorDeOferta({
+            identidad: req.identidad,
+            oferta,
+            resolverConductorId,
+          });
         asociarSolicitud(req, oferta.solicitudId);
 
-if (cuerpo.conductor_id !== conductorId) {
-  throw errores.prohibido("La oferta no corresponde a este conductor");
-}
-
+        if (cuerpo.conductor_id !== conductorId) {
+          throw errores.prohibido("La oferta no corresponde a este conductor");
+        }
         if (cuerpo.conductor_id !== oferta.conductorId) {
           throw errores.prohibido("La oferta no corresponde a este conductor");
         }

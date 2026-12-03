@@ -1,7 +1,7 @@
 const { describe, test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const jwt = require("jsonwebtoken");
-const { leerConfig, crearLogger, crearVerificadorLocal, crearApp } = require("../../src/comun");
+const { leerConfig, crearLogger, crearVerificadorLocal, crearApp, requerirScope } = require("../../src/comun");
 const { crearRouterRespuesta } = require("../../src/respuesta");
 const { escenarioConOfertas } = require("../soporte/fakes");
 
@@ -40,7 +40,7 @@ const cuerpoOferta = (ofertaId, acepta, extra = {}) => ({
   ...extra,
 });
 const responder = (ofertaId, acepta, jwtToken, extra) =>
-  fetch(`${base}/ofertas/${ofertaId}/respuesta`, {
+  fetch(`${base}/ofertas/${ofertaId}/responder`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(jwtToken ? { authorization: `Bearer ${jwtToken}` } : {}) },
     body: JSON.stringify(cuerpoOferta(ofertaId, acepta, extra)),
@@ -59,7 +59,7 @@ describe("POST /ofertas/:id/respuesta: rechazo y aceptación de punta a punta", 
   });
 
   test("body inválido -> 400", async () => {
-    const r = await fetch(`${base}/ofertas/${O1}/respuesta`, {
+    const r = await fetch(`${base}/ofertas/${O1}/responder`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token("cond-1")}` },
       body: JSON.stringify({ respuesta: "si", conductorId: "cond-2" }),
@@ -106,5 +106,89 @@ describe("POST /ofertas/:id/respuesta: rechazo y aceptación de punta a punta", 
     const error = (await r.json()).error;
     assert.equal(error.codigo, "solicitud_no_disponible");
     assert.equal(error.motivo, "ya_aceptada");
+  });
+});
+
+describe("POST /ofertas/:ofertaId/responder: servicio M3 con scope", () => {
+  const OFERTA_M3 = "44444444-4444-4444-8444-444444444444";
+  const CONDUCTOR_M3 = "aaaa1111-1111-4111-8111-111111111111";
+  const SOLICITUD_M3 = "11111111-1111-4111-8111-111111111111";
+  let servidorM3, baseM3, mundoM3;
+
+  before(async () => {
+    const config = leerConfig({
+      JWT_SECRETO: SECRETO,
+      JWT_CLAIM_CONDUCTOR: "conductor_id",
+      RATE_LIMIT_MAX: "1000",
+    });
+    mundoM3 = escenarioConOfertas(0, { candidatosRestantes: 0 });
+    mundoM3.estado.solicitudes.set(SOLICITUD_M3, {
+      solicitudId: SOLICITUD_M3, estado: "buscando", conductorAsignadoId: null,
+    });
+    mundoM3.estado.ofertas.set(OFERTA_M3, {
+      ofertaId: OFERTA_M3,
+      solicitudId: SOLICITUD_M3,
+      conductorId: CONDUCTOR_M3,
+      estado: "pendiente",
+      venceEn: new Date("2026-10-20T12:05:00Z"),
+    });
+    // M6 caído: la asignación ya quedó firme, así que la respuesta no debe ser 503.
+    mundoM3.espias.fallar.conductorAsignado = true;
+    const app = crearApp({
+      config,
+      logger: crearLogger({ nivel: "silent" }),
+      verificador: crearVerificadorLocal(config),
+      registrarRutas: (app, { requerirRol, validar }) =>
+        app.use(crearRouterRespuesta({ deps: mundoM3.deps, requerirRol, requerirScope, validar })),
+    });
+    await new Promise((r) => { servidorM3 = app.listen(0, "127.0.0.1", r); });
+    baseM3 = `http://127.0.0.1:${servidorM3.address().port}`;
+  });
+
+  after(() => new Promise((r) => servidorM3.close(r)));
+
+  const tokenServicio = () => jwt.sign(
+    { sub: "m3", roles: ["SERVICIO"], scope: "m5:offers:respond" },
+    SECRETO,
+    { algorithm: "HS256", expiresIn: "5m" }
+  );
+
+  test("un JWT de servicio con scope y sin conductor_id responde 200 { repetida }, aunque falle M6", async () => {
+    const r = await fetch(`${baseM3}/ofertas/${OFERTA_M3}/responder`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${tokenServicio()}`,
+      },
+      body: JSON.stringify({
+        solicitud_id: SOLICITUD_M3,
+        oferta_id: OFERTA_M3,
+        conductor_id: CONDUCTOR_M3,
+        respuesta: "aceptado",
+      }),
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { repetida: false });
+  });
+
+  test("los alias fuera del OpenAPI (/offers/.../driver-response y /ofertas/.../respuesta) ya no existen", async () => {
+    const r1 = await fetch(`${baseM3}/offers/${OFERTA_M3}/driver-response`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${tokenServicio()}` },
+      body: JSON.stringify({ driverId: CONDUCTOR_M3, decision: "ACCEPTED" }),
+    });
+    assert.equal(r1.status, 404);
+
+    const r2 = await fetch(`${baseM3}/ofertas/${OFERTA_M3}/respuesta`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${tokenServicio()}` },
+      body: JSON.stringify({
+        solicitud_id: SOLICITUD_M3,
+        oferta_id: OFERTA_M3,
+        conductor_id: CONDUCTOR_M3,
+        respuesta: "aceptado",
+      }),
+    });
+    assert.equal(r2.status, 404);
   });
 });

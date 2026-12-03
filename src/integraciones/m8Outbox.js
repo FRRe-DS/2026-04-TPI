@@ -8,10 +8,21 @@ const TIPOS_HITO = Object.freeze(["VIAJE_SOLICITADO", "VIAJE_ASIGNADO", "SOLICIT
 const MAX_INTENTOS = 8;
 const MAX_ESPERA_MS = 5 * 60_000;
 
-function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => new Date() }) {
-  if (!prisma?.notificacionM8 || typeof clienteM8?.post !== "function" || typeof obtenerToken !== "function") {
+function crearOutboxM8({ prisma, clienteM8, obtenerToken, publicarEvento, logger, reloj = () => new Date() }) {
+  const tieneHttp = typeof clienteM8?.post === "function" && typeof obtenerToken === "function";
+  if (!prisma?.notificacionM8 || (!tieneHttp && typeof publicarEvento !== "function")) {
     throw new Error("Faltan dependencias para el outbox de M8");
   }
+  const enviar = typeof publicarEvento === "function"
+    ? publicarEvento
+    : async ({ eventoId, cuerpo }) => {
+      // Transporte vigente según contrato openapi-m5-actualizado-v1.5.3 (x-integraciones.M8).
+      const token = await obtenerToken();
+      await clienteM8.post("/api/v1/eventos", cuerpo, {
+        token,
+        claveIdempotencia: eventoId,
+      });
+    };
   let cicloEnCurso = false;
   let temporizador = null;
 
@@ -30,7 +41,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
   // Encola un hito de la solicitud. Es idempotente por (solicitud, tipo): encolar dos veces el mismo hito
   // no duplica el aviso. `solicitudId` va siempre; `viajeId` solo si M6 ya lo creó.
   //   tipo: VIAJE_SOLICITADO | VIAJE_ASIGNADO | SOLICITUD_CANCELADA | BUSQUEDA_SIN_CONDUCTOR
-  async function encolarHito({ tipo, solicitudId, datosViaje, conductorId, viajeId, motivo, ocurridoEn }) {
+  async function encolarHito({ tipo, solicitudId, datosViaje, conductorId, viajeId, motivo, ocurridoEn, tx }) {
     if (!TIPOS_HITO.includes(tipo)) throw new Error(`Tipo de hito desconocido para M8: ${tipo}`);
     if (!solicitudId || !datosViaje?.clienteId) throw new Error("Faltan datos para encolar el evento de M8");
     if (tipo === "VIAJE_ASIGNADO" && !conductorId) throw new Error("VIAJE_ASIGNADO necesita el conductor ganador");
@@ -63,7 +74,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
 
     // requestIdM6 (columna de la clave única) vale lo mismo que solicitudId: M6 usa el solicitud_id como requestId.
     const requestIdM6 = solicitudId;
-    await prisma.notificacionM8.upsert({
+    await (tx ?? prisma).notificacionM8.upsert({
       where: { solicitudId_requestIdM6_tipo: { solicitudId, requestIdM6, tipo } },
       // eventoId de la fila = eventoId del cuerpo = clave de idempotencia del envío.
       create: { eventoId: cuerpo.eventoId, solicitudId, requestIdM6, tipo, cuerpo },
@@ -100,11 +111,7 @@ function crearOutboxM8({ prisma, clienteM8, obtenerToken, logger, reloj = () => 
 
         const intento = evento.intentos + 1;
         try {
-          const token = await obtenerToken();
-          await clienteM8.post("/api/v1/eventos", evento.cuerpo, {
-            token,
-            claveIdempotencia: evento.eventoId,
-          });
+          await enviar({ eventoId: evento.eventoId, cuerpo: evento.cuerpo, tipo: evento.tipo });
           await prisma.notificacionM8.updateMany({
             where: { eventoId: evento.eventoId, estado: "PENDIENTE" },
             data: { estado: "ENVIADA", intentos: intento, enviadoEn: reloj(), ultimoError: null },

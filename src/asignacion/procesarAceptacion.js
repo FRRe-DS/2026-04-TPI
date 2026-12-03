@@ -29,6 +29,7 @@ const {
   registrarAvisoFallido,
   datosDeSolicitud,
 } = require("../comun/metricas");
+const { detalleConductorAsignado } = require("../comun/historial");
 
 const TIMEOUT_AVISOS_MS = 3000;
 
@@ -139,6 +140,19 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
           { solicitudId, tipo: TipoEvento.ACEPTACION, conductorId, ofertaId, ocurridoEn: ahora },
           tx
         );
+        // EventoAuditoria del contrato: la asignación es un hito además de la oferta aceptada.
+        // El enum de la base no lo contempla, así que se guarda con prefijo en `detalle`.
+        await eventos.registrar(
+          {
+            solicitudId,
+            tipo: TipoEvento.OFERTA,
+            conductorId,
+            ofertaId,
+            ocurridoEn: ahora,
+            detalle: detalleConductorAsignado(conductorId),
+          },
+          tx
+        );
         for (const h of hermanas) {
           await eventos.registrar(
             {
@@ -151,6 +165,10 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
             },
             tx
           );
+        }
+        // Hito para M8 (contrato v1.5.3): VIAJE_ASIGNADO dentro de la misma transacción que confirma al ganador.
+        if (typeof deps.informarHitoM8 === "function") {
+          await deps.informarHitoM8({ tipo: "VIAJE_ASIGNADO", solicitudId, conductorId, tx });
         }
         return hermanas;
       })
@@ -194,10 +212,6 @@ async function procesarAceptacionInterna({ ofertaId, conductorId }, deps) {
   await intentar("cacheOfertas", () =>
     deps.cacheOfertas.eliminar([ofertaId, ...canceladas.map((c) => c.ofertaId)])
   );
-  // Hito para M8 (contrato v1.5.3): VIAJE_ASIGNADO al confirmar al ganador, sin esperar a que M6 cree el viaje.
-  if (typeof deps.informarHitoM8 === "function") {
-    await intentar("hitoM8", () => deps.informarHitoM8({ tipo: "VIAJE_ASIGNADO", solicitudId, conductorId }));
-  }
   await intentar("conductorAsignado", async () => {
     tripId = await notificarAsignacionUnaVez(deps, { solicitudId, conductorId, ofertaId });
   });

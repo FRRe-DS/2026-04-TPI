@@ -27,13 +27,28 @@ const { procesarCancelacionSolicitud } = require("./asignacion/procesarCancelaci
 const { procesarCancelacionM6 } = require("./integraciones/m6Cancelaciones");
 const { iniciarConsumidorM6 } = require("./integraciones/m6Consumer");
 const { crearOutboxM8 } = require("./integraciones/m8Outbox");
+const { crearOutboxM9 } = require("./integraciones/m9Outbox");
 const { iniciarJobViajesPendientes } = require("./integraciones/jobViajesPendientes");
 const { crearRouterRespuesta } = require("./respuesta/rutas");
 const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutasConsulta");
+const { crearRouterSalud } = require("./comun/salud");
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
 const { obtenerTokenServicio } = require("./comun/tokenServicio");
-const { TipoEvento } = require("./comun/estados");
-const { registrarErrorIntegracion, tipoEventoContrato, esErrorNoReintentable } = require("./comun/historial");
+const { crearClienteRedis, crearCacheOfertas, crearBloqueoDespacho } = require("./comun/redis");
+const { EstadoBusqueda, EstadoSolicitud, TipoEvento } = require("./comun/estados");
+const { validar } = require("./comun/validacion");
+const {
+  esquemaTrayectoEstimacion,
+  esquemaSolicitudInmediataCreate,
+  esquemaSolicitudDesdeReservaCreate,
+  esquemaCancelacionRequest,
+} = require("./comun/esquemasContrato");
+const {
+  registrarErrorIntegracion,
+  tipoEventoContrato,
+  esErrorNoReintentable,
+  detalleViajeCreado,
+} = require("./comun/historial");
 const { registrarSolicitudCreada, registrarSolicitudCerrada, registrarFuenteEnCurso, origenDeSolicitud } = require("./comun/metricas");
 
 const PUERTO = Number(process.env.PORT) || 3001;
@@ -49,25 +64,95 @@ const RATE_LIMIT_VENTANA_MS = enteroPositivo("RATE_LIMIT_VENTANA_MS", 60_000);
 const RATE_LIMIT_MAX = enteroPositivo("RATE_LIMIT_MAX", 120);
 const logger = crearLogger({ nivel: process.env.LOG_LEVEL || "info" });
 
-// Convierte el registro de Prisma al formato que consumen el frontend y los otros módulos.
-function mapSolicitud(row) {
-  const creadaEn = row.creadaEn instanceof Date ? row.creadaEn.toISOString() : row.creadaEn;
+// Rutas publicadas del contrato (con o sin el prefijo /api/v1). Se exporta para poder verificar la
+// cobertura del formato Problema sin levantar la app completa.
+const RUTA_CONTRATO = /^\/(?:api\/v1\/)?(?:solicitudes(?:\/|$)|conductores\/|ofertas\/)/;
+const esRutaContrato = (ruta) => RUTA_CONTRATO.test(ruta);
+
+function aIsoSeguro(valor) {
+  return valor instanceof Date ? valor.toISOString() : valor ?? undefined;
+}
+
+// El esquema no guarda el estado de búsqueda en la solicitud: se toma de la ronda cuando se consulta
+// y, si no está disponible, se deriva del estado de la solicitud (RF-5.6).
+function estadoBusquedaDeSolicitud(row) {
+  if (row.estadoBusqueda) return row.estadoBusqueda;
+  if (row.busqueda?.estado) return row.busqueda.estado;
+  switch (row.estado) {
+    case EstadoSolicitud.BUSCANDO: return EstadoBusqueda.ACTIVA;
+    case EstadoSolicitud.SIN_DISPONIBILIDAD: return EstadoBusqueda.AGOTADA;
+    case EstadoSolicitud.ASIGNADA:
+    case EstadoSolicitud.CANCELADA: return EstadoBusqueda.FINALIZADA;
+    default: return undefined;
+  }
+}
+
+// La tabla Solicitud no tiene `updatedAt`: la última actualización se deriva del último evento.
+// Se consulta solo al publicar la representación `Solicitud` del contrato.
+async function enriquecerSolicitud(prisma, row) {
+  if (!row) return row;
+  const consultar = (modelo, args) => {
+    const modeloPrisma = prisma?.[modelo];
+    return typeof modeloPrisma?.findFirst === "function"
+      ? Promise.resolve(modeloPrisma.findFirst(args)).catch(() => null)
+      : Promise.resolve(null);
+  };
+  const [busqueda, evento] = await Promise.all([
+    consultar("busqueda", {
+      where: { solicitudId: row.idSolicitud }, orderBy: { ronda: "desc" }, select: { estado: true },
+    }),
+    consultar("evento", {
+      where: { solicitudId: row.idSolicitud }, orderBy: { ocurridoEn: "desc" }, select: { ocurridoEn: true },
+    }),
+  ]);
   return {
-    // Formato interno consumido por el BFF actual.
-    solicitudId: row.idSolicitud,
-    clienteId: row.idCliente,
-    origen: { lat: row.origenLat, lng: row.origenLng },
-    destino: { lat: row.destinoLat, lng: row.destinoLng },
-    tipoVehiculo: row.tipoVehiculo,
-    vehiculo_id: row.vehiculo_id ?? null,
-    costo: row.costo ?? null,
-    moneda: row.moneda ?? null,
-    tipoActivacion: row.tipoActivacion,
-    reservaId: row.reservaId,
-    conductorId: row.conductorId,
-    estado: row.estado,
-    creadaEn,
-    // Campos snake_case definidos por docs/openapi-a.yml.
+    ...row,
+    ...(busqueda?.estado ? { estadoBusqueda: busqueda.estado } : {}),
+    ...(evento?.ocurridoEn ? { actualizadaEn: evento.ocurridoEn } : {}),
+  };
+}
+
+async function enriquecerSolicitudes(prisma, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const ids = rows.map((r) => r.idSolicitud);
+  const consultar = (modelo, args) => {
+    const modeloPrisma = prisma?.[modelo];
+    return typeof modeloPrisma?.findMany === "function"
+      ? Promise.resolve(modeloPrisma.findMany(args)).catch(() => [])
+      : Promise.resolve([]);
+  };
+  const [busquedas, eventos] = await Promise.all([
+    consultar("busqueda", {
+      where: { solicitudId: { in: ids } },
+      orderBy: { ronda: "desc" },
+      select: { solicitudId: true, estado: true },
+    }),
+    consultar("evento", {
+      where: { solicitudId: { in: ids } },
+      orderBy: { ocurridoEn: "desc" },
+      select: { solicitudId: true, ocurridoEn: true },
+    }),
+  ]);
+  const estadoPorSolicitud = new Map();
+  for (const b of busquedas) {
+    if (!estadoPorSolicitud.has(b.solicitudId)) estadoPorSolicitud.set(b.solicitudId, b.estado);
+  }
+  const fechaPorSolicitud = new Map();
+  for (const e of eventos) {
+    if (!fechaPorSolicitud.has(e.solicitudId)) fechaPorSolicitud.set(e.solicitudId, e.ocurridoEn);
+  }
+  return rows.map((row) => ({
+    ...row,
+    ...(estadoPorSolicitud.has(row.idSolicitud) ? { estadoBusqueda: estadoPorSolicitud.get(row.idSolicitud) } : {}),
+    ...(fechaPorSolicitud.has(row.idSolicitud) ? { actualizadaEn: fechaPorSolicitud.get(row.idSolicitud) } : {}),
+  }));
+}
+
+// Convierte el registro de Prisma al esquema Solicitud publicado en el OpenAPI.
+function mapSolicitud(row) {
+  const creadaEn = aIsoSeguro(row.creadaEn);
+  const actualizadaEn = aIsoSeguro(row.actualizadaEn);
+  return {
     solicitud_id: row.idSolicitud,
     cliente_id: row.idCliente,
     origen_latitud: row.origenLat,
@@ -75,10 +160,14 @@ function mapSolicitud(row) {
     destino_latitud: row.destinoLat,
     destino_longitud: row.destinoLng,
     tipo_vehiculo: row.tipoVehiculo,
+    estado: row.estado,
     conductor_id: row.conductorId ?? undefined,
     reserva_id: row.reservaId ?? undefined,
     tarifa_estimada: row.costo == null ? undefined : { moneda: row.moneda || "ARS", total_estimado: row.costo },
+    viaje_id: row.viajeId ?? undefined,
+    estado_busqueda: estadoBusquedaDeSolicitud(row),
     creada_en: creadaEn,
+    actualizada_en: actualizadaEn ?? creadaEn,
   };
 }
 
@@ -106,12 +195,16 @@ function mapEventoContrato(row) {
   };
 }
 
-// Comprueba que un punto del mapa tenga latitud y longitud dentro de sus rangos válidos.
+// Comprueba que un punto del mapa tenga latitud y longitud numéricas dentro de sus rangos válidos.
 function validarPunto(punto, nombre) {
-  const lat = Number(punto?.lat);
-  const lng = Number(punto?.lng);
-  if (!Number.isFinite(lat) || lat < -90 || lat > 90) throw Object.assign(new Error(`${nombre}.lat debe estar entre -90 y 90.`), { status: 400 });
-  if (!Number.isFinite(lng) || lng < -180 || lng > 180) throw Object.assign(new Error(`${nombre}.lng debe estar entre -180 y 180.`), { status: 400 });
+  const lat = punto?.lat;
+  const lng = punto?.lng;
+  if (typeof lat !== "number" || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+    throw Object.assign(new Error(`${nombre}.lat debe estar entre -90 y 90.`), { status: 400 });
+  }
+  if (typeof lng !== "number" || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw Object.assign(new Error(`${nombre}.lng debe estar entre -180 y 180.`), { status: 400 });
+  }
   return { lat, lng };
 }
 
@@ -200,12 +293,18 @@ function crearPersistencia(prisma) {
       });
       return { count: resultado.count };
     },
+    // M6 usa `solicitudId` como requestId. Las filas creadas antes de v1.5.3 guardaban un UUID aparte
+    // en requestIdM6; se aceptan también para no perder el viaje ya creado en M6.
     actualizarViajeM6: async ({ solicitudId, requestIdM6, viajeId }) => {
-      const resultado = await prisma.solicitud.updateMany({
-        where: { idSolicitud: solicitudId, requestIdM6, estado: "asignada" },
-        data: { viajeId },
-      });
-      return { count: resultado.count };
+      const filtros = [{ idSolicitud: solicitudId, estado: "asignada" }];
+      if (requestIdM6 && requestIdM6 !== solicitudId) {
+        filtros.unshift({ idSolicitud: solicitudId, requestIdM6, estado: "asignada" });
+      }
+      for (const where of filtros) {
+        const resultado = await prisma.solicitud.updateMany({ where, data: { viajeId } });
+        if (resultado.count > 0) return { count: resultado.count };
+      }
+      return { count: 0 };
     },
   };
 
@@ -273,7 +372,10 @@ function crearPersistencia(prisma) {
 
 // Prepara clientes HTTP, rutas y dependencias que usa el flujo de despacho.
 // M2 valida clientes; M3, M4 y M6 participan del despacho; M7 calcula tarifas cuando se solicita.
-function crearDependencias(prisma) {
+function crearDependencias(prisma, { redis } = {}) {
+  const clienteRedis = redis !== undefined
+    ? redis
+    : (process.env.REDIS_URL ? crearClienteRedis({ url: process.env.REDIS_URL, logger }) : null);
   const m2 = process.env.M2_URL
     ? crearClienteHttp({ baseUrl: process.env.M2_URL, tokenPorDefecto: obtenerTokenM2, timeoutMs: 3000, reintentos: 2, logger })
     : null;
@@ -285,6 +387,14 @@ function crearDependencias(prisma) {
     ? crearClienteHttp({ baseUrl: process.env.M7_URL, tokenPorDefecto: process.env.M7_TOKEN, timeoutMs: 3000, reintentos: 2, logger })
     : null;
   const m9 = crearClienteHttp({ baseUrl: process.env.M9_URL || "http://localhost:8089", timeoutMs: 3000, reintentos: 2, logger });
+  const m9Outbox = prisma?.notificacionM9
+    ? crearOutboxM9({
+      prisma,
+      clienteM9: crearClienteHttp({ baseUrl: process.env.M9_URL || "http://localhost:8089", timeoutMs: 3000, reintentos: 0, logger }),
+      obtenerToken: obtenerTokenServicio,
+      logger,
+    })
+    : null;
   const m8Outbox = process.env.M8_URL
     ? crearOutboxM8({
       prisma,
@@ -305,6 +415,11 @@ function crearDependencias(prisma) {
   const notificarResultadoReserva = async ({ solicitudId, resultado, fecha }) => {
     const viaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId);
     if (!viaje?.reservaId) return { omitido: true };
+    if (m9Outbox) {
+      const encolado = await m9Outbox.encolarResultado({ solicitudId, reservaId: viaje.reservaId, resultado, fecha });
+      void m9Outbox.ciclo().catch((err) => logger.warn({ err, solicitudId }, "se reintentará el aviso a M9 en segundo plano"));
+      return { encolado: true, ...encolado };
+    }
     const token = await obtenerTokenServicio();
     const claveIdempotencia = crypto.createHash("sha256")
       .update(`${viaje.reservaId}:${solicitudId}:${resultado}`)
@@ -331,6 +446,25 @@ function crearDependencias(prisma) {
     },
     solicitudes: persistencia.solicitudes,
     registrarErrorIntegracion: (datos) => registrarErrorIntegracion(prisma, datos),
+    registrarViajeCreado: async ({ solicitudId, conductorId, viajeId }) => {
+      // M6 deduplica por requestId: un reintento puede devolver el mismo viaje. El evento se escribe
+      // como máximo una vez por solicitud/viaje (no hay unique en la base para este par).
+      const detalle = detalleViajeCreado(viajeId);
+      const yaRegistrado = await prisma.evento.findFirst({
+        where: { solicitudId, detalle },
+        select: { eventoId: true },
+      });
+      if (yaRegistrado) return;
+      await prisma.evento.create({
+        data: {
+          solicitudId,
+          tipo: TipoEvento.OFERTA,
+          conductorId,
+          ocurridoEn: new Date(),
+          detalle,
+        },
+      });
+    },
   });
   const buscador = crearBuscadorCandidatos({
     clienteM4: {
@@ -341,7 +475,7 @@ function crearDependencias(prisma) {
           tipo_vehiculo: String(pedido.tipo_vehiculo),
           limite: String(pedido.limite),
         });
-        return m4.get(`${process.env.M4_RUTA_BUSCAR || "/api/v1/conductores/cercanos"}?${query}`);
+        return m4.get(`${process.env.M4_RUTA_BUSCAR || "/conductores/cercanos"}?${query}`);
       },
     },
     candidatos: persistencia.candidatos,
@@ -350,10 +484,13 @@ function crearDependencias(prisma) {
   // Hitos para M8 (contrato v1.5.3): arma el evento con los datos de la solicitud y lo deja en el outbox,
   // que lo envía con reintentos. Sin M8_URL no hace nada.
   const informarHitoM8 = m8Outbox
-    ? async ({ tipo, solicitudId, conductorId, motivo }) => {
-      const datosViaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId);
+    ? async ({ tipo, solicitudId, conductorId, motivo, tx }) => {
+      const datosViaje = await persistencia.solicitudes.obtenerDatosViaje(solicitudId, tx);
       if (!datosViaje) return;
-      await m8Outbox.encolarHito({ tipo, solicitudId, datosViaje, conductorId, motivo });
+      // VIAJE_ASIGNADO se encola antes de que M6 cree el viaje; si el reintento ocurre después,
+      // el viaje ya guardado se informa junto con solicitudId (contrato x-integraciones.M8).
+      const viajeId = tipo === "VIAJE_ASIGNADO" ? datosViaje.viajeId : undefined;
+      await m8Outbox.encolarHito({ tipo, solicitudId, datosViaje, conductorId, motivo, viajeId, tx });
     }
     : undefined;
   const deps = {
@@ -362,8 +499,11 @@ function crearDependencias(prisma) {
     informarHitoM8,
     notificarResultadoReserva,
     outboxM8: m8Outbox,
+    outboxM9: m9Outbox,
     buscador,
-    cacheOfertas: { eliminar: async () => {} },
+    cacheOfertas: crearCacheOfertas({ redis: clienteRedis, logger }),
+    bloqueoDespacho: crearBloqueoDespacho({ redis: clienteRedis, logger }),
+    redis: clienteRedis,
     logger,
     timeoutAvisosMs: 3000,
     despacho: {
@@ -384,7 +524,7 @@ function crearDependencias(prisma) {
       origen_latitud: String(origenValidado.lat), origen_longitud: String(origenValidado.lng),
       destino_latitud: String(destinoValidado.lat), destino_longitud: String(destinoValidado.lng),
     });
-    const rutaBaseM4 = process.env.M4_RUTA_ESTIMACION || "/api/v1/rutas/estimacion";
+    const rutaBaseM4 = process.env.M4_RUTA_ESTIMACION || "/rutas/estimacion";
     const separador = rutaBaseM4.includes("?") ? "&" : "?";
     query.set("tipo_vehiculo", tipoVehiculo);
     const rutaM4 = `${rutaBaseM4}${separador}${query}`;
@@ -392,14 +532,18 @@ function crearDependencias(prisma) {
     const distancia = Number(trayecto.distancia_estimada_km);
     const eta = Number(trayecto.eta_minutos);
     if (!Number.isFinite(distancia) || !Number.isFinite(eta)) {
-      throw Object.assign(new Error("M4 devolvió una estimación incompleta."), { status: 502 });
+      throw Object.assign(new Error("M4 devolvió una estimación incompleta."), { status: 503 });
     }
+    const duracionMin = Math.ceil(eta);
+    const claveIdempotencia = crypto.createHash("sha256")
+      .update(`${tipoVehiculo}:${distancia}:${duracionMin}`)
+      .digest("hex");
     const tarifa = await m7.post(process.env.M7_RUTA_ESTIMACION || "/api/v1/tarifas/estimaciones", {
       tipo_vehiculo: tipoVehiculo === "MOTO" ? "moto" : "auto",
       distancia_km: distancia,
-      duracion_estimada_min: Math.ceil(eta),
-    });
-    return { ...tarifa, distancia_estimada_km: distancia, duracion_estimada_min: Math.ceil(eta) };
+      duracion_estimada_min: duracionMin,
+    }, { claveIdempotencia });
+    return { ...tarifa, distancia_estimada_km: distancia, duracion_estimada_min: duracionMin };
   };
   // Consulta a M2 y solo permite crear solicitudes si la cuenta está activa.
   const validarCliente = async (clienteId) => {
@@ -419,17 +563,10 @@ function crearDependencias(prisma) {
 }
 
 // Crea la aplicación HTTP, configura seguridad y registra las rutas usadas por el frontend y M3.
-function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) {
+function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente, chequeosSalud }) {
   if (!TOKEN_INTERNO || TOKEN_INTERNO.length < 32) {
     throw new Error("INTERNAL_API_TOKEN debe tener al menos 32 caracteres");
   }
-  // Avisa un hito a M8 sin frenar ni romper la respuesta al cliente: el fallo se registra y listo.
-  const informarHito = (datos) => {
-    if (typeof deps.informarHitoM8 !== "function") return;
-    Promise.resolve()
-      .then(() => deps.informarHitoM8(datos))
-      .catch((error) => logger.error({ err: error, solicitudId: datos.solicitudId, tipo: datos.tipo }, "no se pudo encolar el hito para M8"));
-  };
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -445,7 +582,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   // En las rutas publicadas del contrato, los errores usan el formato Problema de OpenAPI.
   // Se conserva `error` como campo de compatibilidad para el BFF del frontend.
   app.use((req, res, next) => {
-    const rutaContrato = /^\/(?:api\/v1\/)?(?:solicitudes(?:\/|$)|conductores\/|ofertas\/)/.test(req.path);
+    const rutaContrato = esRutaContrato(req.path);
     const json = res.json.bind(res);
     res.json = (body) => {
       if (!rutaContrato || res.statusCode < 400) return json(body);
@@ -461,19 +598,20 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     };
     next();
   });
-  const despachosEnCurso = new Set();
-  app.locals.despacharSolicitud = (solicitud, requestLogger = logger) => {
-    if (despachosEnCurso.has(solicitud.solicitudId)) return Promise.resolve({ resultado: "ya_en_curso" });
-    despachosEnCurso.add(solicitud.solicitudId);
-    if (typeof deps.solicitudes?.iniciarBusqueda === "function") {
-      return deps.solicitudes.iniciarBusqueda(solicitud.solicitudId)
-        .then(() => iniciarDespacho({ solicitud }, deps))
-        .catch((error) => requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará"))
-        .finally(() => despachosEnCurso.delete(solicitud.solicitudId));
+  const bloqueoDespacho = deps.bloqueoDespacho || crearBloqueoDespacho({ logger });
+  app.locals.despacharSolicitud = async (solicitud, requestLogger = logger) => {
+    const tokenLock = await bloqueoDespacho.adquirir(solicitud.solicitudId);
+    if (!tokenLock) return { resultado: "ya_en_curso" };
+    try {
+      if (typeof deps.solicitudes?.iniciarBusqueda === "function") {
+        await deps.solicitudes.iniciarBusqueda(solicitud.solicitudId);
+      }
+      return await iniciarDespacho({ solicitud }, deps);
+    } catch (error) {
+      requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará");
+    } finally {
+      await bloqueoDespacho.liberar(solicitud.solicitudId, tokenLock);
     }
-    return iniciarDespacho({ solicitud }, deps)
-      .catch((error) => requestLogger.error({ err: error, solicitudId: solicitud.solicitudId }, "no se pudo iniciar el despacho; se reintentará"))
-      .finally(() => despachosEnCurso.delete(solicitud.solicitudId));
   };
 
   // El BFF usa un secreto privado; los consumidores del contrato usan JWT Bearer.
@@ -491,6 +629,10 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     if (!verificador) return res.status(401).json({ error: "Autenticación requerida." });
     return autenticar(verificador)(req, res, next);
   };
+  // Los bodies del contrato son estrictos (additionalProperties: false) para quien viene con JWT.
+  // El BFF usa el token interno y conserva sus alias camelCase históricos.
+  const validarCuerpoContrato = (esquema) => (req, res, next) =>
+    req.esInterno ? next() : validar({ body: esquema })(req, res, next);
   const esOperadorOServicio = (identidad) =>
     identidad?.roles?.some((rol) => ["OPERADOR", "ADMINISTRADOR", "SOLICITUD-BE", "SERVICIO", "SERVICE"].includes(rol));
   const puedeVerSolicitud = (req, solicitud) =>
@@ -501,17 +643,12 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     return false;
   };
 
-  // Liveness: confirma que el proceso está respondiendo.
-  app.get("/health", (_req, res) => res.status(200).json({ estado: "ok" }));
-  // Readiness: verifica que el backend también pueda consultar MySQL.
-  app.get("/health/ready", async (_req, res) => {
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-      res.status(200).json({ estado: "ok", componentes: { mysql: "ok" } });
-    } catch {
-      res.status(503).json({ estado: "degradado", componentes: { mysql: "falla" } });
-    }
-  });
+  // Liveness y readiness (MySQL, RabbitMQ y outbox M8 cuando están configurados).
+  app.use(crearRouterSalud({
+    chequeos: chequeosSalud || {
+      mysql: () => prisma.$queryRaw`SELECT 1`,
+    },
+  }));
 
   // Las rutas del contrato se publican bajo /api/v1. Las consultas de
   // ofertas/historial las resuelve `crearRouterConsulta` (montado más abajo),
@@ -522,7 +659,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // RF-5.1: obtiene distancia y duración de M4 y pide a M7 el cálculo de tarifa.
-  app.post("/api/v1/solicitudes/estimacion", async (req, res, next) => {
+  app.post("/api/v1/solicitudes/estimacion", validarCuerpoContrato(esquemaTrayectoEstimacion), async (req, res, next) => {
     try {
       if (!validarRolClienteSiJwt(req, res)) return;
       if (typeof estimarTarifa !== "function") return res.status(503).json({ error: "La integración con M7 no está configurada." });
@@ -536,7 +673,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const distancia = Number(tarifa?.distancia_estimada_km);
       const duracion = Number(tarifa?.duracion_estimada_min);
       if (!Number.isFinite(total) || total < 0 || !Number.isFinite(distancia) || distancia <= 0 || !Number.isFinite(duracion) || duracion <= 0) {
-        throw Object.assign(new Error("M4 o M7 devolvió una estimación incompleta."), { status: 502 });
+        throw Object.assign(new Error("M4 o M7 devolvió una estimación incompleta."), { status: 503 });
       }
       const moneda = tarifa?.moneda || "ARS";
       res.json({
@@ -550,7 +687,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // Crea un viaje inmediato desde el frontend y arranca el despacho sin demorar la respuesta HTTP.
-  app.post("/api/v1/solicitudes", async (req, res, next) => {
+  app.post("/api/v1/solicitudes", validarCuerpoContrato(esquemaSolicitudInmediataCreate), async (req, res, next) => {
     try {
       const body = req.body || {};
       if (!validarRolClienteSiJwt(req, res)) return;
@@ -574,9 +711,10 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const huellaSolicitud = crypto.createHash("sha256").update(JSON.stringify({
         idCliente: String(idCliente), origen: origenValidado, destino: destinoValidado, tipoVehiculo,
       })).digest("hex");
-      const emailCliente = req.identidad?.email ||
-        (req.esInterno && typeof body.cliente_email === "string" ? body.cliente_email : null);
-      const requestIdM6 = crypto.randomUUID();
+      const emailCliente = req.identidad?.email || null;
+      // M6 usa el solicitud_id como requestId: se genera acá para que la columna y el id de la
+      // solicitud sean el mismo valor desde el alta (contrato v1.5.3, x-integraciones.M6).
+      const solicitudId = crypto.randomUUID();
       const claveIdempotencia = { clave, operacion, identidadId: String(idCliente) };
       const previa = await prisma.idempotenciaSolicitud.findUnique({ where: { clave_operacion_identidadId: claveIdempotencia } });
       if (previa) {
@@ -584,13 +722,13 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         const fila = await prisma.solicitud.findUnique({ where: { idSolicitud: previa.solicitudId } });
         if (!fila) return res.status(409).json({ error: "La solicitud asociada a la clave idempotente no existe." });
         res.location(`/api/v1/solicitudes/${encodeURIComponent(fila.idSolicitud)}`);
-        return res.status(200).json(mapSolicitud(fila));
+        return res.status(200).json(mapSolicitud(await enriquecerSolicitud(prisma, fila)));
       }
       await validarCliente(String(idCliente));
       const tarifa = await estimarTarifa({ origen: origenValidado, destino: destinoValidado, tipoVehiculo });
       const costo = Number(tarifa?.desglose?.total ?? tarifa?.total_estimado);
-      if (!Number.isFinite(costo) || costo < 0 || !/^[A-Z]{3}$/.test(String(tarifa?.moneda || ""))) {
-        throw Object.assign(new Error("M7 no devolvió una tarifa estimada válida."), { status: 502 });
+      if (!Number.isFinite(costo) || costo < 0 || typeof tarifa?.moneda !== "string" || !tarifa.moneda.trim()) {
+        throw Object.assign(new Error("M7 no devolvió una tarifa estimada válida."), { status: 503 });
       }
 
       let repetida = false;
@@ -605,12 +743,13 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
             return { fila, repetida: true };
           }
           const fila = await tx.solicitud.create({ data: {
+            idSolicitud: solicitudId,
             idCliente: String(idCliente),
             emailCliente: emailValido(emailCliente) ? emailCliente : null,
             origenLat: origenValidado.lat, origenLng: origenValidado.lng,
             destinoLat: destinoValidado.lat, destinoLng: destinoValidado.lng,
             tipoVehiculo, vehiculo_id: null, costo, moneda: tarifa.moneda || "ARS",
-            tipoActivacion: "Inmediata", reservaId: null, requestIdM6, intentoDespacho: 1,
+            tipoActivacion: "Inmediata", reservaId: null, requestIdM6: solicitudId, intentoDespacho: 1,
             viajeId: null, estado: "pendiente",
           } });
           await tx.idempotenciaSolicitud.create({ data: {
@@ -620,6 +759,9 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
             solicitudId: fila.idSolicitud, tipo: TipoEvento.SOLICITUD_CREADA, ocurridoEn: new Date(),
             detalle: "Solicitud inmediata creada",
           } });
+          if (typeof deps.informarHitoM8 === "function") {
+            await deps.informarHitoM8({ tipo: "VIAJE_SOLICITADO", solicitudId: fila.idSolicitud, tx });
+          }
           return { fila, repetida: false };
         });
         solicitud = resultado.fila;
@@ -636,7 +778,6 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
       // Métrica (contrato DevOps §4.2): solo las solicitudes nuevas, no las repetidas por Idempotency-Key.
       if (!repetida) registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo });
-      if (!repetida) informarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.idSolicitud });
       if (!repetida) void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -644,7 +785,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         tipoVehiculo,
         ronda: solicitud.intentoDespacho ?? 1,
       }, req.log);
-      return res.status(repetida ? 200 : 201).json(mapSolicitud(solicitud));
+      return res.status(repetida ? 200 : 201).json(mapSolicitud(await enriquecerSolicitud(prisma, solicitud)));
     } catch (error) {
       if (error.code === "P2002") return res.status(409).json({ error: "Ya existe una solicitud para ese reservaId." });
       return next(error);
@@ -652,7 +793,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
   });
 
   // RF-5.2: recibe de M9 una reserva activada. Solo acepta tokens de servicio autorizados.
-  app.post("/api/v1/solicitudes/desde-reserva", autenticar(verificador), requerirRol("SERVICIO", "reservas-be"), async (req, res, next) => {
+  app.post("/api/v1/solicitudes/desde-reserva", autenticar(verificador), requerirRol("SERVICIO"), validar({ body: esquemaSolicitudDesdeReservaCreate }), async (req, res, next) => {
     try {
       const body = req.body || {};
       const idCliente = String(body.cliente_id || "").trim();
@@ -660,12 +801,11 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const origenRaw = { lat: Number(body.origen_latitud), lng: Number(body.origen_longitud) };
       const destinoRaw = { lat: Number(body.destino_latitud), lng: Number(body.destino_longitud) };
       const reservaId = String(body.reserva_id || "").trim();
-      const emailCliente = body.cliente_email == null ? null : String(body.cliente_email).trim();
+      const emailCliente = null;
       if (!idCliente || !reservaId || !["AUTO", "MOTO"].includes(tipoVehiculo) ||
           ![origenRaw.lat, origenRaw.lng, destinoRaw.lat, destinoRaw.lng].every(Number.isFinite)) {
         return res.status(400).json({ error: "El cuerpo de activación de reserva está incompleto o es inválido." });
       }
-      if (emailCliente && !emailValido(emailCliente)) return res.status(400).json({ error: "cliente_email debe ser una dirección válida." });
       const origen = validarPunto(origenRaw, "origen");
       const destino = validarPunto(destinoRaw, "destino");
       const activarExistente = async (existente) => {
@@ -683,27 +823,31 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         ? { moneda: body.tarifa_estimada.moneda, total_estimado: body.tarifa_estimada.total_estimado }
         : await estimarTarifa({ origen, destino, tipoVehiculo });
       const costo = Number(tarifa?.desglose?.total ?? tarifa?.total_estimado);
-      if (!Number.isFinite(costo) || costo < 0 || !/^[A-Z]{3}$/.test(String(tarifa?.moneda || ""))) {
-        throw Object.assign(new Error("La tarifa estimada de la reserva es inválida."), { status: body.tarifa_estimada ? 400 : 502 });
+      if (!Number.isFinite(costo) || costo < 0 || typeof tarifa?.moneda !== "string" || !tarifa.moneda.trim()) {
+        throw Object.assign(new Error("La tarifa estimada de la reserva es inválida."), { status: body.tarifa_estimada ? 400 : 503 });
       }
+      const solicitudId = crypto.randomUUID();
       const solicitud = await prisma.$transaction(async (tx) => {
         const fila = await tx.solicitud.create({ data: {
+          idSolicitud: solicitudId,
           idCliente, emailCliente, origenLat: origen.lat, origenLng: origen.lng,
           destinoLat: destino.lat, destinoLng: destino.lng,
           tipoVehiculo, vehiculo_id: null, costo, moneda: tarifa.moneda || "ARS",
-          tipoActivacion: "Reserva", reservaId, requestIdM6: crypto.randomUUID(),
+          tipoActivacion: "Reserva", reservaId, requestIdM6: solicitudId,
           intentoDespacho: 1, viajeId: null, estado: "pendiente",
         } });
         await tx.evento.create({ data: {
           solicitudId: fila.idSolicitud, tipo: TipoEvento.SOLICITUD_CREADA, ocurridoEn: new Date(),
           detalle: `Solicitud creada desde reserva ${reservaId}`,
         } });
+        if (typeof deps.informarHitoM8 === "function") {
+          await deps.informarHitoM8({ tipo: "VIAJE_SOLICITADO", solicitudId: fila.idSolicitud, tx });
+        }
         return fila;
       });
       res.location(`/api/v1/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`);
       // Métrica (contrato DevOps §4.2): solicitud nueva desde una reserva de M9.
       registrarSolicitudCreada({ origen: "reserva", tipoVehiculo });
-      informarHito({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.idSolicitud });
       void app.locals.despacharSolicitud({
         solicitudId: solicitud.idSolicitud,
         origen: { latitud: solicitud.origenLat, longitud: solicitud.origenLng },
@@ -734,7 +878,8 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
     try {
       if (!req.esInterno && !esOperadorOServicio(req.identidad)) return res.status(403).json({ error: "Se requiere rol de operador o servicio." });
       const rows = await prisma.solicitud.findMany({ orderBy: { creadaEn: "desc" } });
-      res.json(rows.map(mapSolicitud));
+      const enriquecidas = await enriquecerSolicitudes(prisma, rows);
+      res.json(enriquecidas.map(mapSolicitud));
     } catch (error) { next(error); }
   });
 
@@ -747,12 +892,12 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
       const row = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
       if (!row) return res.status(404).json({ error: "Solicitud no encontrada." });
       if (!puedeVerSolicitud(req, row)) return res.status(403).json({ error: "No tenés permiso para consultar esta solicitud." });
-      return res.json(mapSolicitud(row));
+      return res.json(mapSolicitud(await enriquecerSolicitud(prisma, row)));
     } catch (error) { next(error); }
   });
 
   // Cancela una solicitud que todavía no fue asignada y ejecuta la limpieza de ofertas y reservas.
-  app.post("/api/v1/solicitudes/:id/cancelar", async (req, res, next) => {
+  app.post("/api/v1/solicitudes/:id/cancelar", validarCuerpoContrato(esquemaCancelacionRequest), async (req, res, next) => {
     try {
       const actual = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
       if (!actual) return res.status(404).json({ error: "Solicitud no encontrada." });
@@ -762,7 +907,7 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         return res.status(400).json({ error: "motivo debe ser texto de hasta 500 caracteres." });
       }
       const cambio = await prisma.solicitud.updateMany({
-        where: { idSolicitud: req.params.id, estado: { in: ["pendiente", "PENDIENTE_ASIGNACION", "buscando"] } },
+        where: { idSolicitud: req.params.id, estado: { in: [EstadoSolicitud.PENDIENTE, EstadoSolicitud.BUSCANDO] } },
         data: { estado: "cancelada" },
       });
       const solicitud = await prisma.solicitud.findUnique({ where: { idSolicitud: req.params.id } });
@@ -771,26 +916,15 @@ function crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente }) 
         // Métrica (contrato DevOps §4.2): la cancelación ya quedó guardada con el updateMany.
         registrarSolicitudCerrada({ resultado: "cancelada", origen: origenDeSolicitud(solicitud), tipoVehiculo: solicitud.tipoVehiculo });
         const motivo = String(req.body?.motivo || "CANCELADA_POR_CLIENTE").slice(0, 500);
-        await procesarCancelacionSolicitud({ solicitudId: req.params.id, motivo }, deps);
-        // M8: solo hay hito si el cliente cancela antes de la asignación (aquí siempre es así); el motivo
-        // va solo si el cliente lo informó.
-        informarHito({ tipo: "SOLICITUD_CANCELADA", solicitudId: req.params.id, ...(req.body?.motivo ? { motivo: req.body.motivo } : {}) });
+        await procesarCancelacionSolicitud(
+          { solicitudId: req.params.id, motivo, ...(req.body?.motivo ? { motivoHito: req.body.motivo } : {}) },
+          deps
+        );
       } else if (solicitud.estado.toLowerCase() !== "cancelada") {
         return res.status(409).json({ error: "La solicitud ya no puede cancelarse." });
       }
-      return res.json(mapSolicitud(solicitud));
+      return res.json(mapSolicitud(await enriquecerSolicitud(prisma, solicitud)));
     } catch (error) { next(error); }
-  });
-
-  // Elimina una solicitud desde la función administrativa del frontend.
-  app.delete("/api/v1/solicitudes/:id", async (req, res, next) => {
-    try {
-      await prisma.solicitud.delete({ where: { idSolicitud: req.params.id } });
-      res.json({ eliminado: true, solicitudId: req.params.id });
-    } catch (error) {
-      if (error.code === "P2025") return res.status(404).json({ error: "Solicitud no encontrada." });
-      next(error);
-    }
   });
 
   if (verificador) {
@@ -828,6 +962,7 @@ function crearPrisma() {
     password: process.env.DB_PASSWORD || "password",
     database: process.env.DB_NAME || "despacho",
     connectionLimit: Number(process.env.DB_CONNECTION_LIMIT) || 5,
+    allowPublicKeyRetrieval: true,
   });
   return new PrismaClient({ adapter });
 }
@@ -837,10 +972,40 @@ async function iniciarServidor() {
   const prisma = crearPrisma();
   const verificador = await crearVerificadorKeycloak();
   const { deps, estimarTarifa, validarCliente } = crearDependencias(prisma);
-  const app = crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente });
+  let consumidorM6 = null;
+  const chequeosSalud = {
+    mysql: () => prisma.$queryRaw`SELECT 1`,
+    ...(process.env.M6_RABBITMQ_URL ? {
+      rabbitmq: () => {
+        if (!consumidorM6?.estaConectado()) throw new Error("RabbitMQ desconectado");
+      },
+    } : {}),
+    ...(deps.outboxM8 ? {
+      outboxM8: () => prisma.notificacionM8.count(),
+    } : {}),
+  };
+  const app = crearApp({ prisma, deps, verificador, estimarTarifa, validarCliente, chequeosSalud });
   await prisma.$connect();
   // Métrica m5.solicitudes.en_curso (contrato DevOps §4.3): se consulta al exportar, no en cada request.
   registrarFuenteEnCurso(() => prisma.solicitud.count({ where: { estado: { in: ["pendiente", "buscando"] } } }));
+  consumidorM6 = process.env.M6_RABBITMQ_URL
+    ? iniciarConsumidorM6({
+      url: process.env.M6_RABBITMQ_URL,
+      logger,
+      procesarEvento: (evento) => procesarCancelacionM6(evento, {
+        prisma,
+        logger,
+        alRedespachar: (solicitud) => app.locals.despacharSolicitud(solicitud, logger),
+        // La solicitud nueva cuenta como solicitud creada y se informa a M8 (VIAJE_SOLICITADO).
+        alCrearSolicitudTx: (nueva, tx) => deps.informarHitoM8?.({ tipo: "VIAJE_SOLICITADO", solicitudId: nueva.idSolicitud, tx }),
+        alCrearSolicitud: (solicitud) => {
+          registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo: solicitud.tipoVehiculo });
+        },
+      }),
+    })
+    : null;
+  if (!consumidorM6) logger.warn("M6_RABBITMQ_URL no está configurada; no se consumirán cancelaciones de M6");
+  await consumidorM6?.listo;
   const server = app.listen(PUERTO, () => logger.info({ puerto: PUERTO }, "API backend M5 iniciada"));
   const trabajos = [
     iniciarJobTandas({ deps, logger }),
@@ -861,24 +1026,8 @@ async function iniciarServidor() {
     }).iniciar(),
   ];
   const trabajoM8 = deps.outboxM8?.iniciar();
+  const trabajoM9 = deps.outboxM9?.iniciar();
   if (!process.env.M8_URL) logger.warn("M8_URL no está configurada; los eventos de viaje no se enviarán a M8");
-  const consumidorM6 = process.env.M6_RABBITMQ_URL
-    ? iniciarConsumidorM6({
-      url: process.env.M6_RABBITMQ_URL,
-      logger,
-      procesarEvento: (evento) => procesarCancelacionM6(evento, {
-        prisma,
-        logger,
-        alRedespachar: (solicitud) => app.locals.despacharSolicitud(solicitud, logger),
-        // La solicitud nueva cuenta como solicitud creada y se informa a M8 (VIAJE_SOLICITADO).
-        alCrearSolicitud: (solicitud) => {
-          registrarSolicitudCreada({ origen: "inmediata", tipoVehiculo: solicitud.tipoVehiculo });
-          return deps.informarHitoM8?.({ tipo: "VIAJE_SOLICITADO", solicitudId: solicitud.solicitudId });
-        },
-      }),
-    })
-    : null;
-  if (!consumidorM6) logger.warn("M6_RABBITMQ_URL no está configurada; no se consumirán cancelaciones de M6");
 
   // Reintenta despachos que quedaron en estado BUSCANDO si M4 no estuvo disponible al crearlos.
   const recuperarDespachos = setInterval(async () => {
@@ -906,7 +1055,9 @@ async function iniciarServidor() {
     clearInterval(recuperarDespachos);
     trabajos.forEach((trabajo) => trabajo.detener());
     trabajoM8?.detener();
+    trabajoM9?.detener();
     await consumidorM6?.detener();
+    await deps.redis?.cerrar();
     await new Promise((resolve) => server.close(resolve));
     await prisma.$disconnect();
   };
@@ -920,10 +1071,12 @@ async function crearVerificadorKeycloak() {
   const { createRemoteJWKSet, jwtVerify } = await import("jose");
   const keycloakUrl = (process.env.KEYCLOAK_URL || "").replace(/\/$/, "");
   const realm = process.env.KEYCLOAK_REALM || "";
-  if (!keycloakUrl || !realm) throw new Error("KEYCLOAK_URL y KEYCLOAK_REALM son obligatorios para validar respuestas de M3");
+  const audiencia = (process.env.JWT_AUDIENCE || "").trim();
+  if (!keycloakUrl || !realm || !audiencia) {
+    throw new Error("KEYCLOAK_URL, KEYCLOAK_REALM y JWT_AUDIENCE son obligatorios para validar tokens JWT");
+  }
   const issuer = `${keycloakUrl}/realms/${encodeURIComponent(realm)}`;
   const jwks = createRemoteJWKSet(new URL(`${issuer}/protocol/openid-connect/certs`));
-  const audiencia = process.env.JWT_AUDIENCE || undefined;
   const configClaims = {
     claimIdentidad: process.env.JWT_CLAIM_IDENTIDAD || "sub",
     claimRoles: process.env.JWT_CLAIM_ROLES || "realm_access.roles",
@@ -936,7 +1089,7 @@ async function crearVerificadorKeycloak() {
       const { payload } = await jwtVerify(token, jwks, {
         issuer,
         algorithms: ["RS256"],
-        ...(audiencia ? { audience: audiencia } : {}),
+        audience: audiencia,
       });
       return construirIdentidad(payload, configClaims);
     } catch {
@@ -952,4 +1105,12 @@ if (require.main === module) {
   });
 }
 
-module.exports = { crearApp, crearDependencias, crearPersistencia, iniciarServidor, mapSolicitud, crearVerificadorKeycloak };
+module.exports = {
+  crearApp,
+  crearDependencias,
+  crearPersistencia,
+  iniciarServidor,
+  mapSolicitud,
+  crearVerificadorKeycloak,
+  esRutaContrato,
+};

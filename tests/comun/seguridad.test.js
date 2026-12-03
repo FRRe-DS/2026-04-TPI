@@ -93,7 +93,7 @@ describe("Autenticación y autorización", () => {
   const cuerpoOk = cuerpoOferta(OFERTA_1);
 
   test("sin token -> 401 con WWW-Authenticate", async () => {
-    const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk });
+    const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk });
     assert.equal(r.status, 401);
     assert.equal(r.headers.get("www-authenticate"), "Bearer");
     assert.equal((await r.json()).error.codigo, "NO_AUTENTICADO");
@@ -101,46 +101,46 @@ describe("Autenticación y autorización", () => {
 
   test("esquema distinto de Bearer o token mal armado -> 401", async () => {
     for (const valor of ["Basic abc", "Bearer", "Bearer a b", "token-pelado"]) {
-      const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, encabezados: { authorization: valor } });
+      const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, encabezados: { authorization: valor } });
       assert.equal(r.status, 401, valor);
     }
   });
 
   test("firmado con otra clave -> 401", async () => {
     const t = token({}, { secreto: "otra-clave-distinta-de-mas-de-32-caracteres" });
-    assert.equal((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
+    assert.equal((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
   });
 
   test("token vencido -> 401", async () => {
     const t = token({}, { opciones: { expiresIn: "-1h" } });
-    assert.equal((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
+    assert.equal((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
   });
 
   test("algoritmo 'none' (token sin firma) -> 401", async () => {
     const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const sinFirma = `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: "x", roles: ["CONDUCTOR"], conductor_id: "cond-1" })}.`;
-    assert.equal((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: sinFirma })).status, 401);
+    assert.equal((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: sinFirma })).status, 401);
   });
 
   test("token sin identidad -> 401", async () => {
     const t = jwt.sign({ roles: ["CONDUCTOR"] }, SECRETO, { algorithm: "HS256", expiresIn: "5m" });
-    assert.equal((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
+    assert.equal((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: t })).status, 401);
   });
 
   test("rol equivocado (cliente) -> 403", async () => {
     const t = token({ roles: ["CLIENTE"] });
-    assert.equal((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: t })).status, 403);
+    assert.equal((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: t })).status, 403);
   });
 
   test("conductor autenticado pero dueño de OTRA oferta -> 403 y no se modifica nada", async () => {
     const t = token({ conductor_id: "cond-2" }); // la oferta 1 es de cond-1
-    const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOk, jwtToken: t });
+    const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOk, jwtToken: t });
     assert.equal(r.status, 403);
     assert.equal(entorno.mundo.estado.solicitudes.get("sol-1").estado, "buscando");
   });
 
   test("oferta inexistente -> 404", async () => {
-    const r = await post(`/ofertas/${OFERTA_JAMAS}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_JAMAS), jwtToken: token() });
+    const r = await post(`/ofertas/${OFERTA_JAMAS}/responder`, { cuerpo: cuerpoOferta(OFERTA_JAMAS), jwtToken: token() });
     assert.equal(r.status, 404);
   });
 });
@@ -150,7 +150,7 @@ describe("Validación de entrada", () => {
   after(bajar);
 
   test("ofertaId que no es UUID -> 400 con detalle del campo", async () => {
-    const r = await post(`/ofertas/no-es-uuid/respuesta`, { cuerpo: cuerpoOferta("no-es-uuid"), jwtToken: token() });
+    const r = await post(`/ofertas/no-es-uuid/responder`, { cuerpo: cuerpoOferta("no-es-uuid"), jwtToken: token() });
     assert.equal(r.status, 400);
     const cuerpo = await r.json();
     assert.equal(cuerpo.error.codigo, "VALIDACION");
@@ -161,18 +161,18 @@ describe("Validación de entrada", () => {
     const { respuesta, ...sinRespuesta } = cuerpoOferta(OFERTA_1);
     const { conductor_id, ...sinConductor } = cuerpoOferta(OFERTA_1);
     for (const cuerpo of [cuerpoOferta(OFERTA_1, "tal vez"), cuerpoOferta(OFERTA_1, true), sinRespuesta, sinConductor, {}]) {
-      const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo, jwtToken: token() });
+      const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo, jwtToken: token() });
       assert.equal(r.status, 400);
     }
   });
 
   test("campos de más (mass assignment) -> 400", async () => {
-    const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_1, "aceptado", { esAdmin: true }), jwtToken: token() });
+    const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOferta(OFERTA_1, "aceptado", { esAdmin: true }), jwtToken: token() });
     assert.equal(r.status, 400);
   });
 
   test("ids del cuerpo que no coinciden con la oferta: otro oferta_id o solicitud_id -> 400, otro conductor_id -> 403", async () => {
-    const ruta = `/ofertas/${OFERTA_1}/respuesta`;
+    const ruta = `/ofertas/${OFERTA_1}/responder`;
     const otroOferta = await post(ruta, { cuerpo: cuerpoOferta(OFERTA_2), jwtToken: token() });
     assert.equal(otroOferta.status, 403, "el conductor_id del cuerpo (cond-2) no es el dueño de la oferta 1");
     const otraOferta = await post(ruta, { cuerpo: cuerpoOferta(OFERTA_1, "aceptado", { oferta_id: OFERTA_2 }), jwtToken: token() });
@@ -187,13 +187,13 @@ describe("Validación de entrada", () => {
   });
 
   test("JSON roto -> 400 JSON_INVALIDO", async () => {
-    const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { crudo: "{no es json", jwtToken: token() });
+    const r = await post(`/ofertas/${OFERTA_1}/responder`, { crudo: "{no es json", jwtToken: token() });
     assert.equal(r.status, 400);
     assert.equal((await r.json()).error.codigo, "JSON_INVALIDO");
   });
 
   test("cuerpo demasiado grande -> 413", async () => {
-    const r = await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_1, "aceptado", { relleno: "x".repeat(5000) }), jwtToken: token() });
+    const r = await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOferta(OFERTA_1, "aceptado", { relleno: "x".repeat(5000) }), jwtToken: token() });
     assert.equal(r.status, 413);
   });
 
@@ -209,8 +209,8 @@ describe("Asignación única de punta a punta por HTTP", () => {
   after(bajar);
 
   test("gana el primero (200), el segundo recibe 409 SOLICITUD_NO_DISPONIBLE (YA_ASIGNADA) y el primero puede repetir (200)", async () => {
-    const ruta1 = `/ofertas/${OFERTA_1}/respuesta`;
-    const ruta2 = `/ofertas/${OFERTA_2}/respuesta`;
+    const ruta1 = `/ofertas/${OFERTA_1}/responder`;
+    const ruta2 = `/ofertas/${OFERTA_2}/responder`;
 
     const primero = await post(ruta1, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: token() });
     assert.equal(primero.status, 200);
@@ -234,8 +234,8 @@ describe("Asignación única de punta a punta por HTTP", () => {
     await bajar();
     await levantar();
     const [a, b] = await Promise.all([
-      post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: token() }),
-      post(`/ofertas/${OFERTA_2}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_2), jwtToken: token({ conductor_id: "cond-2" }) }),
+      post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: token() }),
+      post(`/ofertas/${OFERTA_2}/responder`, { cuerpo: cuerpoOferta(OFERTA_2), jwtToken: token({ conductor_id: "cond-2" }) }),
     ]);
     assert.deepEqual([a.status, b.status].sort(), [200, 409]);
   });
@@ -255,7 +255,7 @@ describe("Endurecimiento y observabilidad", () => {
 
   test("los logs llevan solicitudId y reqId, y NUNCA el token", async () => {
     const t = token();
-    await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: t });
+    await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOferta(OFERTA_1), jwtToken: t });
     await new Promise((r) => setTimeout(r, 20));
     const todo = entorno.lineas.join("");
     assert.ok(todo.includes('"solicitudId":"sol-1"'), "debe loguear el solicitudId");
@@ -274,7 +274,7 @@ describe("Endurecimiento y observabilidad", () => {
   test("límite de pedidos -> 429 al pasarse (y /health no cuenta para el límite)", async () => {
     for (let i = 0; i < 12; i++) assert.equal((await fetch(`${base}/health`)).status, 200);
     const estados = [];
-    for (let i = 0; i < 12; i++) estados.push((await post(`/ofertas/${OFERTA_1}/respuesta`, { cuerpo: cuerpoOferta(OFERTA_1, "rechazado"), jwtToken: token() })).status);
+    for (let i = 0; i < 12; i++) estados.push((await post(`/ofertas/${OFERTA_1}/responder`, { cuerpo: cuerpoOferta(OFERTA_1, "rechazado"), jwtToken: token() })).status);
     assert.ok(estados.includes(429), `debería haber algún 429: ${estados.join(",")}`);
   });
 });

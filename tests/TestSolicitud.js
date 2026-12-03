@@ -1,7 +1,7 @@
 const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EstadoSolicitud } = require("../src/comun/estados");
-const { mapSolicitud, crearPersistencia } = require("../src/main");
+const { mapSolicitud, crearPersistencia, esRutaContrato } = require("../src/main");
 
 function crearPrismaSolicitudFalso(iniciales = []) {
   const solicitudes = iniciales.map((s) => ({ ...s }));
@@ -46,19 +46,6 @@ describe("Solicitud — mapeo y persistencia condicional", () => {
     });
 
     assert.deepEqual(vista, {
-      solicitudId: "sol-1",
-      clienteId: "cli-1",
-      origen: { lat: -27.451, lng: -58.986 },
-      destino: { lat: -27.465, lng: -58.975 },
-      tipoVehiculo: "AUTO",
-      vehiculo_id: null,
-      costo: 5700,
-      moneda: "ARS",
-      tipoActivacion: "Inmediata",
-      reservaId: null,
-      conductorId: null,
-      estado: "buscando",
-      creadaEn: fecha.toISOString(),
       solicitud_id: "sol-1",
       cliente_id: "cli-1",
       origen_latitud: -27.451,
@@ -66,11 +53,27 @@ describe("Solicitud — mapeo y persistencia condicional", () => {
       destino_latitud: -27.465,
       destino_longitud: -58.975,
       tipo_vehiculo: "AUTO",
+      estado: "buscando",
       conductor_id: undefined,
       reserva_id: undefined,
       tarifa_estimada: { moneda: "ARS", total_estimado: 5700 },
+      viaje_id: undefined,
+      estado_busqueda: "activa",
       creada_en: fecha.toISOString(),
+      actualizada_en: fecha.toISOString(),
     });
+  });
+
+  test("esRutaContrato cubre las rutas publicadas del contrato con y sin /api/v1", () => {
+    for (const ruta of [
+      "/api/v1/solicitudes",
+      "/conductores/c1/ofertas",
+      "/api/v1/ofertas/o1/responder",
+    ]) {
+      assert.equal(esRutaContrato(ruta), true, ruta);
+    }
+    assert.equal(esRutaContrato("/health"), false);
+    assert.equal(esRutaContrato("/api/v1/offers/1/driver-response"), false);
   });
 
   test("asignar solo permite ganar una vez cuando la solicitud está en buscando", async () => {

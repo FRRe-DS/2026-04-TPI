@@ -148,3 +148,20 @@ model NotificacionM8 {
   @@unique([solicitudId, requestIdM6, tipo])
   @@index([estado, proximoIntento, creadoEn])
 }
+
+model NotificacionM9 {
+  eventoId        String   @id @default(uuid())
+  solicitudId     String
+  reservaId       String
+  resultado       String
+  cuerpo          Json
+  estado          String   @default("PENDIENTE")
+  intentos        Int      @default(0)
+  proximoIntento  DateTime @default(now())
+  ultimoError     String?  @db.Text
+  creadoEn        DateTime @default(now())
+  enviadoEn       DateTime?
+
+  @@unique([reservaId, solicitudId, resultado])
+  @@index([estado, proximoIntento, creadoEn])
+}

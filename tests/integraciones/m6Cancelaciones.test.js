@@ -69,6 +69,7 @@ function crearPrismaFalso({ reservaId = null } = {}) {
   };
   return {
     filas,
+    procesados,
     original: () => filas.get(solicitudId),
     eventos,
     eventoM6Procesado: { findUnique: async ({ where }) => procesados.get(where.eventoId) || null },
@@ -117,12 +118,16 @@ describe("consumo de cancelaciones de M6 (contrato v1.5.3)", () => {
     assert.ok(prisma.eventos.some((e) => e.tipo === "SOLICITUD_CREADA" && e.solicitudId !== solicitudId));
   });
 
-  test("una solicitud con reserva pasa la reserva a la nueva (reservaId es único)", async () => {
+  test("P0-06: una solicitud con reserva libera la vieja y transfiere la reserva a la nueva (reservaId es único)", async () => {
     const prisma = crearPrismaFalso({ reservaId: "reserva-1" });
-    await procesarCancelacionM6(eventoM6(), { prisma, alRedespachar: async () => {} });
+    const evento = eventoM6();
+    const resultado = await procesarCancelacionM6(evento, { prisma, alRedespachar: async () => {} });
+    assert.equal(resultado.resultado, "redespacho");
     assert.equal(prisma.original().reservaId, null);
     const nueva = [...prisma.filas.values()].find((f) => f.idSolicitud !== solicitudId);
     assert.equal(nueva.reservaId, "reserva-1");
+    // El evento NO se revierte: queda registrado como procesado (no entra en retry).
+    assert.ok(prisma.procesados.has(evento.eventId));
   });
 
   test("requiresRedispatch false: cierra la solicitud y no inicia otra búsqueda", async () => {
@@ -176,5 +181,9 @@ describe("consumo de cancelaciones de M6 (contrato v1.5.3)", () => {
     assert.throws(() => validarEventoCancelado(sinRaiz), { noReintentar: true });
     assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, cancelledBy: "ADMIN" } }), { noReintentar: true });
     assert.throws(() => validarEventoCancelado({ ...evento, eventType: "TripCompleted" }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, eventVersion: undefined }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, eventVersion: 0 }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, previousState: undefined } }), { noReintentar: true });
+    assert.throws(() => validarEventoCancelado({ ...evento, payload: { ...evento.payload, previousState: "UNKNOWN" } }), { noReintentar: true });
   });
 });
