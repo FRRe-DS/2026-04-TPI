@@ -559,8 +559,8 @@ function verificarHttp(puerto, ruta) {
     console.log('==================================================');
     console.log('Directorio raiz: ' + ROOT_DIR + '\n');
 
-    console.log('[1/7] Liberando puertos previos (3001 y 3005)...');
-    liberarPuertos([3001, 3005]);
+    console.log('[1/7] Liberando puertos previos (3000, 3001 y 3005)...');
+    liberarPuertos([3000, 3001, 3005]);
 
     console.log('[2/7] Sincronizando archivos .env...');
     sincronizarEnv();

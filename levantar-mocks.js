@@ -937,6 +937,13 @@ async function sembrarConductoresM4(intento = 1) {
         timestamp_evento: ahora,
         recibida_en: ahora,
       });
+
+      // El front de M4-14 (front/mapa.html) consume el endpoint de demo
+      // GET /api/v1/conductores, que arma la lista desde estos sets y exige la
+      // marca conductor:{id}:activo. Sembramos también esas claves para que el
+      // mock de M3 se refleje en el mapa.
+      multi.sAdd(`conductores:disponibles:${conductor.tipo_vehiculo}`, conductor.conductor_id);
+      multi.setEx(`conductor:${conductor.conductor_id}:activo`, 86_400, "1");
     });
 
     await multi.exec();

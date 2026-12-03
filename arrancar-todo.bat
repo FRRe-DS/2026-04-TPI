@@ -1,8 +1,44 @@
 @echo off
+setlocal
 cd /d "%~dp0"
 node iniciar-servidor.js
-if exist "..\2026-14-TPI\dist\index.js" (
-  start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "cd /d ..\2026-14-TPI && node --env-file-if-exists=.env dist\index.js"
-) else (
-  echo [AVISO] M4 real no esta compilado en ..\2026-14-TPI. Ejecuta "npm install" y "npm run build" alli.
+
+set "M4_DIR=%~dp0M4-14"
+
+if not exist "%M4_DIR%\dist\index.js" (
+  echo [INFO] M4-14 no esta compilado. Compilando...
+  pushd "%M4_DIR%"
+  if not exist node_modules call npm install
+  call npm run build
+  popd
 )
+
+if not exist "%M4_DIR%\dist\index.js" (
+  echo [AVISO] No se pudo compilar M4-14. Revisa "npm install" y "npm run build" en M4-14.
+  exit /b 1
+)
+
+echo Iniciando M4-14 (Ubicacion y Disponibilidad) en http://localhost:3000 ...
+pushd "%M4_DIR%"
+start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "node --env-file-if-exists=.env dist\index.js"
+popd
+
+echo Esperando a que M4-14 responda...
+set "M4_LISTO="
+for /l %%i in (1,1,30) do (
+  powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 http://127.0.0.1:3000/health/live; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
+  if not errorlevel 1 (
+    set "M4_LISTO=1"
+    goto :abrirFront
+  )
+  timeout /t 1 /nobreak >nul
+)
+
+:abrirFront
+if defined M4_LISTO (
+  echo Abriendo el front de M4-14 en http://localhost:3000/mapa.html
+  start "" "http://localhost:3000/mapa.html"
+) else (
+  echo [AVISO] M4-14 no respondio en 30 segundos. Revisa la consola "M4 - Ubicacion y Disponibilidad (3000)".
+)
+endlocal
