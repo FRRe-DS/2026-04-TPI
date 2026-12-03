@@ -54,7 +54,8 @@ REM M4 real incluido en M4-14. M5 lo usa en 3000; el mock de M4 queda en 3004.
 if exist "M4-14\dist\index.js" (
   echo Iniciando M4-14...
   pushd "M4-14"
-  start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "node --env-file-if-exists=.env dist\index.js"
+  REM Forzamos PORT: si la consola hereda PORT=3001, M4 se quedaria con el puerto de M5.
+  start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "set PORT=3000&& node --env-file-if-exists=.env dist\index.js"
   popd
 ) else (
   echo [AVISO] M4-14 no esta compilado. Ejecuta "npm install" y "npm run build" dentro de M4-14.
@@ -62,8 +63,8 @@ if exist "M4-14\dist\index.js" (
 
 REM Backend M5 y Frontend BFF en ventanas separadas.
 echo Iniciando backend y frontend...
-start "M5 - Backend (3001)" cmd /k node src/main.js
-start "M5 - Frontend BFF (3005)" cmd /k node --env-file=front/.env front/servidor.js
+start "M5 - Backend (3001)" cmd /k "set PORT=3001&& node src/main.js"
+start "M5 - Frontend BFF (3005)" cmd /k "set FRONT_PORT=3005&& node --env-file=front/.env front/servidor.js"
 
 echo.
 echo Servicios lanzados:

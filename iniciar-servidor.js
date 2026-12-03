@@ -100,6 +100,7 @@ function sincronizarEnv() {
   fijar(root, 'DB_PASSWORD', 'password', vacio);
   fijar(root, 'DB_NAME', 'despacho', vacio);
   fijar(root, 'DB_CONNECTION_LIMIT', '5', vacio);
+  fijar(root, 'REDIS_URL', 'redis://localhost:6379', vacio);
 
   const dbUrl =
     'mysql://' +
@@ -506,11 +507,14 @@ async function configurarKeycloak() {
 }
 
 // Abre una nueva ventana de consola en Windows ejecutando el comando indicado.
-function abrirConsola(titulo, comando) {
+function abrirConsola(titulo, comando, variablesEntorno = {}) {
   const child = spawn('cmd.exe', ['/c', 'start', titulo, 'cmd.exe', '/k', comando], {
     cwd: ROOT_DIR,
     detached: true,
     stdio: 'ignore',
+    // Fija el puerto en el proceso hijo: un PORT heredado del entorno tiene
+    // prioridad sobre el .env y puede hacer que dos servicios usen el mismo puerto.
+    env: { ...process.env, ...variablesEntorno },
   });
   child.unref();
 }
@@ -583,8 +587,8 @@ function verificarHttp(puerto, ruta) {
     await asegurarMocks();
 
     console.log('[7/7] Iniciando Backend M5 (3001) y Frontend BFF (3005)...');
-    abrirConsola('M5 - Backend (3001)', 'node src/main.js');
-    abrirConsola('M5 - Frontend BFF (3005)', 'node --env-file=front/.env front/servidor.js');
+    abrirConsola('M5 - Backend (3001)', 'node src/main.js', { PORT: '3001' });
+    abrirConsola('M5 - Frontend BFF (3005)', 'node --env-file=front/.env front/servidor.js', { FRONT_PORT: '3005' });
 
     let okBack = false;
     let okFront = false;

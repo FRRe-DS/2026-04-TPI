@@ -20,7 +20,8 @@ if not exist "%M4_DIR%\dist\index.js" (
 
 echo Iniciando M4-14 (Ubicacion y Disponibilidad) en http://localhost:3000 ...
 pushd "%M4_DIR%"
-start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "node --env-file-if-exists=.env dist\index.js"
+REM Forzamos PORT: si la consola hereda PORT=3001, M4 se quedaria con el puerto de M5.
+start "M4 - Ubicacion y Disponibilidad (3000)" cmd /k "set PORT=3000&& node --env-file-if-exists=.env dist\index.js"
 popd
 
 echo Esperando a que M4-14 responda...

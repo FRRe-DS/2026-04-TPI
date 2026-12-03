@@ -14,7 +14,7 @@
     "test:ors": "vitest run --project externas",
     "test:redis": "vitest run --project redis",
     "lint": "oxlint src tests",
-    "dev": "ts-node src/index.ts",
+    "dev": "npm run build && node --env-file-if-exists=.env dist/index.js",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/index.js"
   },
