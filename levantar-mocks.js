@@ -656,7 +656,9 @@ async function manejarM3(req, res) {
 async function manejarM4(req, res) {
   const url = new URL(req.url, "http://mock");
 
-  if (req.method === "GET" && url.pathname === "/conductores/cercanos") {
+  // El contrato real de M4 publica las rutas bajo /api/v1; se aceptan también
+  // las rutas legacy para no romper configuraciones viejas del .env local.
+  if (req.method === "GET" && /^(?:\/api\/v1)?\/conductores\/cercanos$/.test(url.pathname)) {
     const tipo = String(url.searchParams.get("tipo_vehiculo") || "").toUpperCase();
     if (!tipo) {
       return responderJson(res, 400, { error: "Falta el parámetro tipo_vehiculo." });
@@ -672,7 +674,7 @@ async function manejarM4(req, res) {
     return responderJson(res, 200, { conductores });
   }
 
-  if (req.method === "GET" && url.pathname === "/rutas/estimacion") {
+  if (req.method === "GET" && /^(?:\/api\/v1)?\/rutas\/estimacion$/.test(url.pathname)) {
     const requeridos = ["origen_latitud", "origen_longitud", "destino_latitud", "destino_longitud"];
     const faltantes = requeridos.filter((campo) => !url.searchParams.has(campo));
     if (faltantes.length > 0) {
@@ -681,19 +683,44 @@ async function manejarM4(req, res) {
     return responderJson(res, 200, { distancia_estimada_km: 4.2, eta_minutos: 11 });
   }
 
-  if (req.method === "POST" && url.pathname === "/reserva") {
+  // Reserva/liberación del contrato real: POST /api/v1/conductores/{id}/reserva
+  // con { solicitud_id, estado_temporal: "RESERVADO" | "LIBERADO" }.
+  // La variante legacy POST /reserva usa { conductor_id } en el cuerpo.
+  const reservaPorRuta = url.pathname.match(/^\/api\/v1\/conductores\/([^/]+)\/reserva$/);
+  const esReserva = req.method === "POST" &&
+    (url.pathname === "/reserva" || url.pathname === "/api/v1/reserva" || Boolean(reservaPorRuta));
+  if (esReserva) {
     const cuerpo = await leerJson(req);
-    if (!cuerpo.conductor_id) {
+    const conductorId = reservaPorRuta
+      ? decodeURIComponent(reservaPorRuta[1])
+      : String(cuerpo.conductor_id || "").trim();
+    if (!conductorId) {
       return responderJson(res, 400, { error: "Falta conductor_id." });
     }
-    if (estado.conflictosPendientes > 0) {
+    const estadoTemporal = String(cuerpo.estado_temporal || "RESERVADO").toUpperCase();
+    if (estadoTemporal === "LIBERADO") {
+      estado.reservados.delete(conductorId);
+      console.log(`[M4] conductor ${conductorId} liberado para ${cuerpo.solicitud_id || "sin solicitud"}`);
+      return responderJson(res, 200, {
+        conductor_id: conductorId,
+        solicitud_id: cuerpo.solicitud_id,
+        estado_temporal: "LIBERADO",
+        liberado: true,
+      });
+    }
+    if (estado.conflictosPendientes > 0 && !estado.reservados.has(conductorId)) {
       estado.conflictosPendientes -= 1;
-      console.log(`[M4] reserva de ${cuerpo.conductor_id} rechazada con 409 (escenario de conflicto)`);
+      console.log(`[M4] reserva de ${conductorId} rechazada con 409 (escenario de conflicto)`);
       return responderJson(res, 409, { error: "El conductor ya está reservado por otra solicitud." });
     }
-    estado.reservados.add(cuerpo.conductor_id);
-    console.log(`[M4] conductor ${cuerpo.conductor_id} reservado`);
-    return responderJson(res, 200, { conductor_id: cuerpo.conductor_id, reservado: true });
+    estado.reservados.add(conductorId);
+    console.log(`[M4] conductor ${conductorId} reservado`);
+    return responderJson(res, 200, {
+      conductor_id: conductorId,
+      solicitud_id: cuerpo.solicitud_id,
+      estado_temporal: "RESERVADO",
+      reservado: true,
+    });
   }
 
   if (req.method === "POST" && url.pathname === "/api/v1/liberacion") {
