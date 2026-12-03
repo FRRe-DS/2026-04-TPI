@@ -1,0 +1,66 @@
+# Levanta G14 usando su imagen (no compila nada), con Redis, simulador de M3 y datos de prueba.
+#
+# Uso, desde esta carpeta:
+#   1) copiar ambiente.env.example con el nombre .env (los valores son opcionales)
+#   2) docker compose -f compose.ambiente.yml up -d
+# Los conductores de prueba vencen a la hora; para recargarlos:
+#   docker compose -f compose.ambiente.yml run --rm seed
+name: m4-g14
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ghcr.io/frre-ds/m4-g14:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-3000}:3000"
+    environment:
+      REDIS_URL: redis://redis:6379
+      M3_BASE_URL: ${M3_BASE_URL:-http://m3-simulador:8080}
+      ORS_API_KEY: ${ORS_API_KEY:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+      m3-simulador:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  m3-simulador:
+    image: node:20-alpine
+    restart: unless-stopped
+    volumes:
+      - ./m3-simulador/server.mjs:/app/server.mjs:ro
+    command: ["node", "/app/server.mjs"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Carga los datos de prueba y termina
+  seed:
+    image: redis:7-alpine
+    restart: "no"
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./redis/seed.redis:/seed/seed.redis:ro
+    command: ["sh", "-c", "tr -d '\\r' < /seed/seed.redis | grep -v '^[[:space:]]*#' | redis-cli -h redis"]

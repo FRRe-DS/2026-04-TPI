@@ -1,0 +1,55 @@
+# docker-compose de M4 (Ubicación y Disponibilidad)
+# Guardar en: deploy/docker-compose.yml
+# Correr desde deploy/:  docker compose up --build
+#
+# M4 solo maneja estado temporal (ubicaciones, estado operativo, reservas e
+# idempotencia), por eso no tiene base relacional: todo vive en Redis.
+
+name: m4
+
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - ORS_API_KEY=${ORS_API_KEY}
+    volumes:
+      - ../.:/app
+      - /app/node_modules
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: npm start
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - m4-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  #     Parámetros de comportamiento (valores de ejemplo, a acordar):
+  #      UBICACION_TTL_SEGUNDOS: "30"
+  #      HOLD_DURACION_SEGUNDOS: "600"
+
+  # ---------------------------------------------------------------
+  # Simulador: descomentar cuando exista código en simulator/.
+  # ---------------------------------------------------------------
+  # simulator:
+  #   build: ../simulator
+  #   environment:
+  #     M4_API_URL: http://backend:3000
+  #   depends_on:
+  #     backend:
+  #       condition: service_started
+
+volumes:
+  m4-redis-data:

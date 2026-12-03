@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: m4-g14
+    orgId: 1
+    folder: M4
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

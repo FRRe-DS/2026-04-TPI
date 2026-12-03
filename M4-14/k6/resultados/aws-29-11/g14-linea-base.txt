@@ -1,0 +1,3 @@
+cercanos-base 0.895902s
+cercanos-base 0.904532s
+cercanos-base 0.807188s

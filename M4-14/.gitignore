@@ -1,0 +1,12 @@
+#El Entorno Virtual
+venv/
+.venv/
+env/
+
+#Node
+node_modules/
+dist/
+
+
+#Las variables de entorno
+.env

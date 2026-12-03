@@ -100,6 +100,7 @@ function sincronizarEnv() {
   fijar(root, 'DB_PASSWORD', 'password', vacio);
   fijar(root, 'DB_NAME', 'despacho', vacio);
   fijar(root, 'DB_CONNECTION_LIMIT', '5', vacio);
+  fijar(root, 'REDIS_URL', 'redis://localhost:6379', vacio);
 
   const dbUrl =
     'mysql://' +
@@ -129,7 +130,9 @@ function sincronizarEnv() {
   fijar(root, 'M2_URL', 'http://127.0.0.1:8082', (v) =>
     vacio(v) || v === 'http://localhost:3002' || urlLocal(8082)(v));
   fijar(root, 'M3_URL', 'http://127.0.0.1:3003', urlLocal(3003));
-  fijar(root, 'M4_URL', 'http://127.0.0.1:3004', urlLocal(3004));
+  // Por defecto se usa el mock local (3004). Si se configura el M4 real en
+  // otro puerto, se respeta el valor elegido: solo se completa si está vacío.
+  fijar(root, 'M4_URL', 'http://127.0.0.1:3004', vacio);
   fijar(root, 'M6_URL', 'http://127.0.0.1:3006', urlLocal(3006));
   fijar(root, 'M7_URL', 'http://127.0.0.1:3007', urlLocal(3007));
   fijar(root, 'M8_URL', 'http://127.0.0.1:8088', (v) =>
@@ -153,14 +156,14 @@ function sincronizarEnv() {
     vacio(v) || v === '/api/v1/integration/drivers/dispatch-info' ||
     v === '/conductores/{id_conductor}/estado' || v === '/conductores/{id}/estado');
   quitar(root, 'M3_RUTA_CONDUCTOR_DETALLE');
-  fijar(root, 'M4_RUTA_BUSCAR', '/conductores/cercanos', (v) =>
-    vacio(v) || v === '/api/v1/conductores/cercanos');
-  fijar(root, 'M4_RUTA_ESTIMACION', '/rutas/estimacion', (v) =>
-    vacio(v) || v === '/api/v1/rutas/estimacion');
-  fijar(root, 'M4_RUTA_RESERVAR', '/reserva', (v) =>
-    vacio(v) || v === '/api/v1/reserva');
-  fijar(root, 'M4_RUTA_LIBERAR', '/api/v1/liberacion', (v) =>
-    vacio(v) || v === '/liberar' || v === '/api/v1/liberar');
+  fijar(root, 'M4_RUTA_BUSCAR', '/api/v1/conductores/cercanos', (v) =>
+    vacio(v) || v === '/conductores/cercanos');
+  fijar(root, 'M4_RUTA_ESTIMACION', '/api/v1/rutas/estimacion', (v) =>
+    vacio(v) || v === '/rutas/estimacion');
+  fijar(root, 'M4_RUTA_RESERVAR', '/api/v1/conductores/{id}/reserva', (v) =>
+    vacio(v) || v === '/reserva' || v === '/api/v1/reserva');
+  fijar(root, 'M4_RUTA_LIBERAR', '/api/v1/conductores/{id}/reserva', (v) =>
+    vacio(v) || v === '/api/v1/liberacion' || v === '/liberar' || v === '/api/v1/liberar');
   fijar(root, 'M6_RUTA_CREAR_VIAJE', '/api/v1/trips', (v) =>
     vacio(v) || v === '/trips');
   fijar(root, 'M7_RUTA_ESTIMACION', '/api/v1/tarifas/estimaciones', (v) =>
@@ -505,13 +508,38 @@ async function configurarKeycloak() {
 }
 
 // Abre una nueva ventana de consola en Windows ejecutando el comando indicado.
-function abrirConsola(titulo, comando) {
+function abrirConsola(titulo, comando, variablesEntorno = {}) {
   const child = spawn('cmd.exe', ['/c', 'start', titulo, 'cmd.exe', '/k', comando], {
     cwd: ROOT_DIR,
     detached: true,
     stdio: 'ignore',
+    // Fija el puerto en el proceso hijo: un PORT heredado del entorno tiene
+    // prioridad sobre el .env y puede hacer que dos servicios usen el mismo puerto.
+    env: { ...process.env, ...variablesEntorno },
   });
   child.unref();
+}
+
+// Levanta los mocks M2-M9 si no están escuchando. Así el backend M5 nunca
+// arranca sin M7 (tarifas) ni M8 (eventos), aunque se inicie desde este script.
+async function asegurarMocks() {
+  const m7 = await verificarHttp(3007, '/');
+  const m8 = await verificarHttp(8088, '/');
+  if (m7 && m8) {
+    console.log('  - Mocks M2-M9 ya están respondiendo.');
+    return;
+  }
+
+  console.log('  - Iniciando mocks M2-M9...');
+  abrirConsola('M5 - Mocks (M2-M9)', 'node levantar-mocks.js');
+  for (let i = 1; i <= 30; i++) {
+    if ((await verificarHttp(3007, '/')) && (await verificarHttp(8088, '/'))) {
+      console.log('  - Mocks M2-M9 respondiendo.');
+      return;
+    }
+    await sleep(1000);
+  }
+  throw new Error('Los mocks M2-M9 no respondieron en 30 segundos.');
 }
 
 // Realiza una petición HTTP GET simple para verificar disponibilidad.
@@ -536,8 +564,8 @@ function verificarHttp(puerto, ruta) {
     console.log('==================================================');
     console.log('Directorio raiz: ' + ROOT_DIR + '\n');
 
-    console.log('[1/7] Liberando puertos previos (3001 y 3005)...');
-    liberarPuertos([3001, 3005]);
+    console.log('[1/7] Liberando puertos previos (3000, 3001 y 3005)...');
+    liberarPuertos([3000, 3001, 3005]);
 
     console.log('[2/7] Sincronizando archivos .env...');
     sincronizarEnv();
@@ -556,9 +584,12 @@ function verificarHttp(puerto, ruta) {
     console.log('[6/7] Configurando realm, roles y usuarios en Keycloak...');
     await configurarKeycloak();
 
+    console.log('[6.5/7] Verificando mocks M2-M9 (M7 tarifas y M8 eventos)...');
+    await asegurarMocks();
+
     console.log('[7/7] Iniciando Backend M5 (3001) y Frontend BFF (3005)...');
-    abrirConsola('M5 - Backend (3001)', 'node src/main.js');
-    abrirConsola('M5 - Frontend BFF (3005)', 'node --env-file=front/.env front/servidor.js');
+    abrirConsola('M5 - Backend (3001)', 'node src/main.js', { PORT: '3001' });
+    abrirConsola('M5 - Frontend BFF (3005)', 'node --env-file=front/.env front/servidor.js', { FRONT_PORT: '3005' });
 
     let okBack = false;
     let okFront = false;

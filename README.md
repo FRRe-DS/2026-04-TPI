@@ -140,18 +140,27 @@ Reglas que deben cumplirse siempre:
 
 ## Puesta en marcha
 
-### Opción A — Desarrollo local con mocks (recomendada)
+### Opción A — Desarrollo local con mocks y M4 real (recomendada)
 
-Los mocks permiten probar el flujo completo sin depender de los otros grupos.
+`levantar-mocks.js` simula M2, M3, M6, M7, M8 y M9. Para M4 se usa el módulo
+real incluido en `M4-14/` (puerto 3000), porque es el que valida ubicaciones y
+reservas contra Redis. Si preferís no levantarlo, el mismo script también
+expone un mock de M4 en el puerto 3004: en ese caso cambiá únicamente
+`M4_URL=http://127.0.0.1:3004` en `.env`.
+
 La guía detallada, con problemas comunes y escenarios, está en
 [`LEVANTAR-MANUAL.md`](LEVANTAR-MANUAL.md).
 
-1. Instalá las dependencias desde la raíz y desde `front/`:
+1. Instalá las dependencias desde la raíz, `front/` y `M4-14/`:
 
    ```sh
    npm install
    cd front
    npm install
+   cd ..
+   cd M4-14
+   npm install
+   npm run build
    cd ..
    ```
 
@@ -191,17 +200,25 @@ La guía detallada, con problemas comunes y escenarios, está en
    node iniciar-servidor.js
    ```
 
-   Es idempotente. **No levanta los mocks**; para el día a día usá las cuatro
-   terminales del paso 6.
+   Es idempotente, pero **reescribe `.env` y `front/.env`**: si ya los
+   configuraste a mano, hacé una copia antes. Tampoco levanta los mocks; para el
+   día a día usá las cinco terminales del paso 6.
 
 6. Arranque manual diario, desde la raíz:
 
    | Terminal | Comando |
    |---|---|
    | 1. Infraestructura | `docker compose -f bd/docker-compose.yml up -d` y `docker start keycloak` |
-   | 2. Mocks M2–M9 | `node levantar-mocks.js` |
-   | 3. Backend | `npm start` |
-   | 4. Frontend / BFF | `node --env-file=front/.env front/servidor.js` |
+   | 2. Mocks M2, M3, M6, M7, M8 y M9 | `node levantar-mocks.js` |
+   | 3. M4 real | `cd M4-14` y `npm start` |
+   | 4. Backend | `npm start` |
+   | 5. Frontend / BFF | `node --env-file=front/.env front/servidor.js` |
+
+   Si usás el mock de M4 en lugar del real, no arranques la terminal 3 y poné
+   `M4_URL=http://127.0.0.1:3004` en `.env`.
+
+   > `arrancar-todo.bat` llama a `iniciar-servidor.js`, que reescribe `.env` y
+   > `front/.env`. Por eso el arranque manual de arriba no lo usa.
 
 7. Abrí `http://localhost:3005`. Usuarios locales de prueba:
 

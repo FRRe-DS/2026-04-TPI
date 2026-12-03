@@ -1,0 +1,27 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: m4-g14-logs
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: m4-g14
+          service: m4-g14
+          __path__: /var/log/m4/app.log
+    # Los IDs de traza y solicitud permanecen dentro del JSON del log.
+    pipeline_stages:
+      - json:
+          expressions:
+            timestamp: timestamp
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          action_on_failure: skip

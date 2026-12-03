@@ -18,6 +18,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const dotenv = require("dotenv");
+const { createClient } = require("redis");
 
 // Permite configurar los escenarios desde .env además de variables del proceso.
 // Las variables ya definidas en el proceso tienen prioridad.
@@ -34,6 +35,7 @@ const CONFIG = Object.freeze({
   m3Token: (process.env.M3_TOKEN || "").trim(),
   audience: process.env.JWT_AUDIENCE || "m5-g04",
   controlPort: Number(process.env.MOCK_CONTROL_PORT) || 3999,
+  redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
 });
 
 const MODOS_M3 = new Set(["aceptar", "rechazar", "silencio", "alternar", "vencer"]);
@@ -234,7 +236,7 @@ let keycloakEnCurso = null;
 let tokenM3Cache = null;
 
 async function esperarKeycloakYRealm() {
-  const intentos = 90;
+  const intentos = 180;
   for (let i = 1; i <= intentos; i++) {
     try {
       const [master, realm] = await Promise.all([
@@ -621,6 +623,21 @@ async function manejarM3(req, res) {
     return responderJson(res, 200, { recibido: true });
   }
 
+  // M4 consulta el detalle del conductor con GET /conductores/{id} (sin /estado)
+  // para validar habilitación y vehículo activo antes de devolver candidatos.
+  const detalleConductor = url.pathname.match(/^(?:\/api\/v1)?\/conductores\/([^/]+)$/);
+  if (req.method === "GET" && detalleConductor) {
+    const conductorId = decodeURIComponent(detalleConductor[1]);
+    const tipo = TIPO_POR_CONDUCTOR.get(conductorId) || "AUTO";
+    const vehiculoId = uuidDeterminista(`vehiculo:${conductorId}`);
+    return responderJson(res, 200, {
+      id: conductorId,
+      habilitacion: "APROBADA",
+      id_vehiculo_activo: vehiculoId,
+      vehiculos: [{ id: vehiculoId, tipo, habilitacion: "APROBADA" }],
+    });
+  }
+
   // El OpenAPI declara /conductores/{id_conductor}/estado; M5 local usa
   // /api/v1/conductores/{id}/estado. Se aceptan las dos variantes.
   const estadoConductor = url.pathname.match(/^(?:\/api\/v1)?\/conductores\/([^/]+)\/estado$/);
@@ -639,7 +656,9 @@ async function manejarM3(req, res) {
 async function manejarM4(req, res) {
   const url = new URL(req.url, "http://mock");
 
-  if (req.method === "GET" && url.pathname === "/conductores/cercanos") {
+  // El contrato real de M4 publica las rutas bajo /api/v1; se aceptan también
+  // las rutas legacy para no romper configuraciones viejas del .env local.
+  if (req.method === "GET" && /^(?:\/api\/v1)?\/conductores\/cercanos$/.test(url.pathname)) {
     const tipo = String(url.searchParams.get("tipo_vehiculo") || "").toUpperCase();
     if (!tipo) {
       return responderJson(res, 400, { error: "Falta el parámetro tipo_vehiculo." });
@@ -655,7 +674,7 @@ async function manejarM4(req, res) {
     return responderJson(res, 200, { conductores });
   }
 
-  if (req.method === "GET" && url.pathname === "/rutas/estimacion") {
+  if (req.method === "GET" && /^(?:\/api\/v1)?\/rutas\/estimacion$/.test(url.pathname)) {
     const requeridos = ["origen_latitud", "origen_longitud", "destino_latitud", "destino_longitud"];
     const faltantes = requeridos.filter((campo) => !url.searchParams.has(campo));
     if (faltantes.length > 0) {
@@ -664,19 +683,44 @@ async function manejarM4(req, res) {
     return responderJson(res, 200, { distancia_estimada_km: 4.2, eta_minutos: 11 });
   }
 
-  if (req.method === "POST" && url.pathname === "/reserva") {
+  // Reserva/liberación del contrato real: POST /api/v1/conductores/{id}/reserva
+  // con { solicitud_id, estado_temporal: "RESERVADO" | "LIBERADO" }.
+  // La variante legacy POST /reserva usa { conductor_id } en el cuerpo.
+  const reservaPorRuta = url.pathname.match(/^\/api\/v1\/conductores\/([^/]+)\/reserva$/);
+  const esReserva = req.method === "POST" &&
+    (url.pathname === "/reserva" || url.pathname === "/api/v1/reserva" || Boolean(reservaPorRuta));
+  if (esReserva) {
     const cuerpo = await leerJson(req);
-    if (!cuerpo.conductor_id) {
+    const conductorId = reservaPorRuta
+      ? decodeURIComponent(reservaPorRuta[1])
+      : String(cuerpo.conductor_id || "").trim();
+    if (!conductorId) {
       return responderJson(res, 400, { error: "Falta conductor_id." });
     }
-    if (estado.conflictosPendientes > 0) {
+    const estadoTemporal = String(cuerpo.estado_temporal || "RESERVADO").toUpperCase();
+    if (estadoTemporal === "LIBERADO") {
+      estado.reservados.delete(conductorId);
+      console.log(`[M4] conductor ${conductorId} liberado para ${cuerpo.solicitud_id || "sin solicitud"}`);
+      return responderJson(res, 200, {
+        conductor_id: conductorId,
+        solicitud_id: cuerpo.solicitud_id,
+        estado_temporal: "LIBERADO",
+        liberado: true,
+      });
+    }
+    if (estado.conflictosPendientes > 0 && !estado.reservados.has(conductorId)) {
       estado.conflictosPendientes -= 1;
-      console.log(`[M4] reserva de ${cuerpo.conductor_id} rechazada con 409 (escenario de conflicto)`);
+      console.log(`[M4] reserva de ${conductorId} rechazada con 409 (escenario de conflicto)`);
       return responderJson(res, 409, { error: "El conductor ya está reservado por otra solicitud." });
     }
-    estado.reservados.add(cuerpo.conductor_id);
-    console.log(`[M4] conductor ${cuerpo.conductor_id} reservado`);
-    return responderJson(res, 200, { conductor_id: cuerpo.conductor_id, reservado: true });
+    estado.reservados.add(conductorId);
+    console.log(`[M4] conductor ${conductorId} reservado`);
+    return responderJson(res, 200, {
+      conductor_id: conductorId,
+      solicitud_id: cuerpo.solicitud_id,
+      estado_temporal: "RESERVADO",
+      reservado: true,
+    });
   }
 
   if (req.method === "POST" && url.pathname === "/api/v1/liberacion") {
@@ -874,6 +918,76 @@ async function manejarControl(req, res) {
 }
 
 // ---------------------------------------------------------------------------
+// Datos para M4 real: el mock de M3 no publica ubicaciones, así que sembramos
+// en el Redis compartido los mismos conductores que devuelve el mock de M3.
+// M4 los encuentra por geosearch y luego los valida contra el mock de M3.
+// ---------------------------------------------------------------------------
+const ORIGEN_M4 = { latitud: -27.45, longitud: -58.98 };
+let clienteRedisM4 = null;
+let semillaM4Lista = false;
+
+async function sembrarConductoresM4(intento = 1) {
+  try {
+    if (!clienteRedisM4) {
+      clienteRedisM4 = createClient({ url: CONFIG.redisUrl });
+      clienteRedisM4.on("error", (error) => {
+        console.warn(`[M4][redis] ${error.message}`);
+      });
+      await clienteRedisM4.connect();
+    }
+
+    const ahora = new Date().toISOString();
+    const rad = Math.PI / 180;
+    const multi = clienteRedisM4.multi();
+
+    CONDUCTORES.forEach((conductor, indice) => {
+      const angulo = (indice / CONDUCTORES.length) * 2 * Math.PI;
+      const distanciaKm = conductor.distancia_origen_km;
+      const latitud = ORIGEN_M4.latitud + (distanciaKm * Math.cos(angulo)) / 111;
+      const longitud = ORIGEN_M4.longitud +
+        (distanciaKm * Math.sin(angulo)) / (111 * Math.cos(ORIGEN_M4.latitud * rad));
+      const ubicacionKey = `conductor:${conductor.conductor_id}:ubicacion`;
+      const estadoKey = `conductor:${conductor.conductor_id}:estado`;
+
+      multi.hSet(ubicacionKey, {
+        latitud: String(latitud),
+        longitud: String(longitud),
+        timestamp_ubicacion: ahora,
+        recibida_en: ahora,
+      });
+      multi.expire(ubicacionKey, 86_400);
+      multi.geoAdd("conductores_geo", { longitude: longitud, latitude: latitud, member: conductor.conductor_id });
+      multi.hSet(estadoKey, {
+        connected: "true",
+        available: "true",
+        event_id: "",
+        timestamp_evento: ahora,
+        recibida_en: ahora,
+      });
+
+      // El front de M4-14 (front/mapa.html) consume el endpoint de demo
+      // GET /api/v1/conductores, que arma la lista desde estos sets y exige la
+      // marca conductor:{id}:activo. Sembramos también esas claves para que el
+      // mock de M3 se refleje en el mapa.
+      multi.sAdd(`conductores:disponibles:${conductor.tipo_vehiculo}`, conductor.conductor_id);
+      multi.setEx(`conductor:${conductor.conductor_id}:activo`, 86_400, "1");
+    });
+
+    await multi.exec();
+    if (!semillaM4Lista) {
+      semillaM4Lista = true;
+      console.log(`[M4] ${CONDUCTORES.length} conductores sembrados en Redis para búsquedas reales de M4`);
+    }
+  } catch (error) {
+    if (intento <= 90) {
+      setTimeout(() => void sembrarConductoresM4(intento + 1), 2000);
+      return;
+    }
+    console.warn(`[M4] no se pudieron sembrar conductores en Redis: ${error.message || String(error)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Arranque
 // ---------------------------------------------------------------------------
 crearServidor("M2", 8082, manejarM2);
@@ -888,3 +1002,4 @@ crearServidor("Control", CONFIG.controlPort, manejarControl);
 // La configuración de Keycloak se hace en segundo plano para no demorar el
 // arranque de los puertos. Si falla, se informa y se reintenta al pedir token.
 void asegurarKeycloak().catch(() => {});
+void sembrarConductoresM4();

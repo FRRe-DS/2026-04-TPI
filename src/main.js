@@ -407,9 +407,10 @@ function crearDependencias(prisma, { redis } = {}) {
     // Rutas del contrato v1.5.3 (x-integraciones). Todas se pueden cambiar por variable de entorno.
     m3EnviarOfertas: () => process.env.M3_RUTA_ENVIAR_OFERTAS || "/api/v1/solicitudes/ofertas/lotes",
     m6ConductorAsignado: () => process.env.M6_RUTA_CREAR_VIAJE || "/api/v1/trips",
-    m4ReservarConductor: () => process.env.M4_RUTA_RESERVAR || "/reserva",
-    // El contrato deja la ruta de liberación "a acordar con M4": este valor es provisorio.
-    m4LiberarConductor: () => process.env.M4_RUTA_LIBERAR || "/api/v1/liberacion",
+    m4ReservarConductor: (conductorId) => (process.env.M4_RUTA_RESERVAR || "/api/v1/conductores/{id}/reserva")
+      .replace("{id}", encodeURIComponent(conductorId)),
+    m4LiberarConductor: (conductorId) => (process.env.M4_RUTA_LIBERAR || "/api/v1/conductores/{id}/reserva")
+      .replace("{id}", encodeURIComponent(conductorId)),
   };
   const persistencia = crearPersistencia(prisma);
   const notificarResultadoReserva = async ({ solicitudId, resultado, fecha }) => {

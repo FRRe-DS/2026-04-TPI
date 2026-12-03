@@ -1,0 +1,219 @@
+{
+    "metrics": {
+        "iterations": {
+            "count": 1020,
+            "rate": 15.491097140448753
+        },
+        "http_req_blocked": {
+            "avg": 0.01229830823529415,
+            "min": 0.001203,
+            "med": 0.004516,
+            "p(90)": 0.0071142,
+            "p(95)": 0.008930650000000004,
+            "p(99)": 0.30123537000000034,
+            "max": 4.499519
+        },
+        "http_reqs": {
+            "count": 5100,
+            "rate": 77.45548570224376
+        },
+        "data_sent": {
+            "count": 1366093,
+            "rate": 20747.332711653977
+        },
+        "http_req_duration{expected_response:true}": {
+            "med": 3.987668,
+            "p(90)": 3781.8660989000064,
+            "p(95)": 4937.064525250001,
+            "p(99)": 5364.78785467,
+            "max": 5728.136981,
+            "avg": 671.1925476276471,
+            "min": 0.321277
+        },
+        "http_req_connecting": {
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0.21659403000000044,
+            "max": 4.425949,
+            "avg": 0.005744937647058824
+        },
+        "http_req_sending": {
+            "p(99)": 0.05905678000000015,
+            "max": 0.206463,
+            "avg": 0.01842803352941175,
+            "min": 0.004147,
+            "med": 0.0161645,
+            "p(90)": 0.027791500000000004,
+            "p(95)": 0.03391985000000002
+        },
+        "data_received": {
+            "count": 5836113,
+            "rate": 88635.09157415273
+        },
+        "http_req_duration": {
+            "min": 0.321277,
+            "med": 3.987668,
+            "p(90)": 3781.8660989000064,
+            "p(95)": 4937.064525250001,
+            "p(99)": 5364.78785467,
+            "max": 5728.136981,
+            "avg": 671.1925476276471,
+            "thresholds": {
+                "p(95)<1000": true
+            }
+        },
+        "http_req_receiving": {
+            "p(99)": 0.13816373000000012,
+            "max": 0.619111,
+            "avg": 0.05618825058823533,
+            "min": 0.011025,
+            "med": 0.05072550000000001,
+            "p(90)": 0.07910520000000001,
+            "p(95)": 0.09204145
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 5100,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "group_duration": {
+            "avg": 671.3711880137251,
+            "min": 0.424185,
+            "med": 4.1958994999999994,
+            "p(90)": 3781.9650262000064,
+            "p(95)": 4937.1863341,
+            "p(99)": 5364.9058462600005,
+            "max": 5728.230659
+        },
+        "iteration_duration": {
+            "avg": 4357.68801014118,
+            "min": 1186.750712,
+            "med": 4809.5186545,
+            "p(90)": 6303.2736474,
+            "p(95)": 6394.33295285,
+            "p(99)": 6736.98234365,
+            "max": 6752.875534
+        },
+        "checks": {
+            "passes": 5100,
+            "fails": 0,
+            "value": 1
+        },
+        "vus": {
+            "max": 100,
+            "value": 2,
+            "min": 2
+        },
+        "vus_max": {
+            "value": 100,
+            "min": 100,
+            "max": 100
+        },
+        "http_req_waiting": {
+            "max": 5728.08296,
+            "avg": 671.1179313435299,
+            "min": 0.26949,
+            "med": 3.9182065,
+            "p(90)": 3781.7999395000065,
+            "p(95)": 4936.99230985,
+            "p(99)": 5364.710794210001
+        },
+        "http_req_tls_handshaking": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0,
+            "max": 0
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+            "1 ubicacion": {
+                "name": "1 ubicacion",
+                "path": "::1 ubicacion",
+                "id": "70c21b9f43f7f33e5ebef12d6ecf23f8",
+                "groups": {},
+                "checks": {
+                    "ubicacion 200": {
+                        "name": "ubicacion 200",
+                        "path": "::1 ubicacion::ubicacion 200",
+                        "id": "1fbf7d3ddfb1d56a93fd71d5d1d273a2",
+                        "passes": 1020,
+                        "fails": 0
+                    }
+                }
+            },
+            "2 estado operativo": {
+                "name": "2 estado operativo",
+                "path": "::2 estado operativo",
+                "id": "6987cf22f6df15f284752d05c0b685c7",
+                "groups": {},
+                "checks": {
+                    "estado 200": {
+                        "name": "estado 200",
+                        "path": "::2 estado operativo::estado 200",
+                        "id": "ea99fb4f28b8a9f6aae02046bf5f9170",
+                        "passes": 1020,
+                        "fails": 0
+                    }
+                }
+            },
+            "3 cercanos": {
+                "name": "3 cercanos",
+                "path": "::3 cercanos",
+                "id": "a1a2504ccc1efd5afcd090f60db0d279",
+                "groups": {},
+                "checks": {
+                    "cercanos 200": {
+                        "name": "cercanos 200",
+                        "path": "::3 cercanos::cercanos 200",
+                        "id": "0b6e40d8f322ba30cfa829d178153fc4",
+                        "passes": 1020,
+                        "fails": 0
+                    }
+                }
+            },
+            "4 reserva": {
+                "name": "4 reserva",
+                "path": "::4 reserva",
+                "id": "2858e8bee3e63922175d9b765b192184",
+                "groups": {},
+                "checks": {
+                    "reserva 200": {
+                        "name": "reserva 200",
+                        "path": "::4 reserva::reserva 200",
+                        "id": "1293a40ffa72ca8775336b83b11ed686",
+                        "passes": 1020,
+                        "fails": 0
+                    }
+                }
+            },
+            "5 estimacion": {
+                "name": "5 estimacion",
+                "path": "::5 estimacion",
+                "id": "4045b051966cd6abee6f1ead05403c0d",
+                "groups": {},
+                "checks": {
+                    "estimacion 200": {
+                        "name": "estimacion 200",
+                        "path": "::5 estimacion::estimacion 200",
+                        "id": "c61c3394372aa15e10c841bed5e41b13",
+                        "passes": 1020,
+                        "fails": 0
+                    }
+                }
+            }
+        },
+        "checks": {}
+    }
+}
