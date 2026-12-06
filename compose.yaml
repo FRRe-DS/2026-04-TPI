@@ -66,6 +66,11 @@ services:
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:?Set KEYCLOAK_REALM in .env}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:?Set KEYCLOAK_CLIENT_ID in .env}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?Set INTERNAL_API_TOKEN in .env}
+      # Front unificado: mapa de M4 y panel de los mocks (ambos corren fuera de Docker).
+      M4_URL: ${FRONT_M4_URL:-http://host.docker.internal:3000}
+      MOCKS_CONTROL_URL: ${MOCKS_CONTROL_URL:-http://host.docker.internal:3999}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       backend:
         condition: service_healthy

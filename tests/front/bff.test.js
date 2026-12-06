@@ -153,6 +153,10 @@ const SOLICITUD_ROW = {
   conductorId: null,
 };
 
+const CONDUCTOR_M4 = { conductor_id: 'cond-1', tipo_vehiculo: 'AUTO', latitud: -27.45, longitud: -58.98 };
+const ESTADO_MOCKS = { config: { m3Modo: 'aceptar', m3DemoraMs: 1500 }, lotesRecibidos: 2, ultimasDecisiones: [] };
+let ultimoCuerpoControl = null;
+
 function iniciarBackendFalso(puerto = 0) {
   return new Promise((resolve) => {
     backendFalso = http.createServer((req, res) => {
@@ -198,6 +202,23 @@ function iniciarBackendFalso(puerto = 0) {
         return json(200, { eliminada: true });
       }
 
+      // M4 real: GET /api/v1/conductores (lo usa el mapa del front unificado)
+      if (req.method === 'GET' && ruta === '/conductores') {
+        return json(200, { conductores: [CONDUCTOR_M4], generado_en: '2026-12-06T12:00:00.000Z' });
+      }
+
+      // Control de los mocks: GET /estado, POST /config y POST /reset
+      if (req.method === 'GET' && ruta === '/estado') return json(200, ESTADO_MOCKS);
+      if (req.method === 'POST' && (ruta === '/config' || ruta === '/reset')) {
+        let cuerpo = '';
+        req.on('data', (c) => { cuerpo += c; });
+        req.on('end', () => {
+          ultimoCuerpoControl = { ruta, cuerpo: cuerpo ? JSON.parse(cuerpo) : null };
+          json(200, { ok: true, estado: ESTADO_MOCKS });
+        });
+        return;
+      }
+
       // GET /health
       if (req.method === 'GET' && ruta === '/health') {
         return json(200, { estado: 'ok' });
@@ -228,6 +249,8 @@ function iniciarBff() {
       .forEach((k) => delete require.cache[k]);
 
     process.env.API_URL            = apiUrl;
+    process.env.M4_URL             = apiUrl;
+    process.env.MOCKS_CONTROL_URL  = apiUrl;
     process.env.KEYCLOAK_URL       = kcUrl;
     process.env.KEYCLOAK_REALM     = KC_REALM;
     process.env.KEYCLOAK_CLIENT_ID = KC_CLIENT_ID;
@@ -517,6 +540,48 @@ describe('recuperarDespachos — cobertura indirecta', () => {
     for (let i = 0; i < 3; i++) {
       const r = await request(`${bffUrl}/api/health`);
       assert.ok([200, 503].includes(r.status), `intento ${i + 1}: estado ${r.status}`);
+    }
+  });
+});
+
+describe('Front unificado: mapa de M4 y simulación de módulos', () => {
+  test('GET /api/mapa/conductores: sin token 401, cliente 403, encargado 200 con los datos de M4', async () => {
+    assert.equal((await request(`${bffUrl}/api/mapa/conductores`)).status, 401);
+    assert.equal((await request(`${bffUrl}/api/mapa/conductores`, { headers: bearer(['clientes-be']) })).status, 403);
+    const r = await request(`${bffUrl}/api/mapa/conductores`, { headers: bearer(['solicitud-be']) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.conductores, [CONDUCTOR_M4]);
+  });
+
+  test('GET /api/simulacion/estado: solo encargado, devuelve el estado del control de mocks', async () => {
+    assert.equal((await request(`${bffUrl}/api/simulacion/estado`, { headers: bearer(['clientes-be']) })).status, 403);
+    const r = await request(`${bffUrl}/api/simulacion/estado`, { headers: bearer(['solicitud-be']) });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.lotesRecibidos, 2);
+  });
+
+  test('POST /api/simulacion/config: reenvía solo los campos conocidos; sin campos da 400', async () => {
+    const r = await request(`${bffUrl}/api/simulacion/config`, {
+      method: 'POST',
+      headers: bearer(['solicitud-be']),
+      body: { m3Modo: 'rechazar', otro: 'se descarta' },
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(ultimoCuerpoControl, { ruta: '/config', cuerpo: { m3Modo: 'rechazar' } });
+    const vacio = await request(`${bffUrl}/api/simulacion/config`, { method: 'POST', headers: bearer(['solicitud-be']), body: {} });
+    assert.equal(vacio.status, 400);
+  });
+
+  test('POST /api/simulacion/reset: llega al control de mocks', async () => {
+    const r = await request(`${bffUrl}/api/simulacion/reset`, { method: 'POST', headers: bearer(['solicitud-be']) });
+    assert.equal(r.status, 200);
+    assert.equal(ultimoCuerpoControl.ruta, '/reset');
+  });
+
+  test('las páginas nuevas se sirven como archivos estáticos', async () => {
+    for (const pagina of ['/mapa.html', '/simulacion.html', '/css/comun.css', '/js/mapa.js', '/js/simulacion.js']) {
+      const r = await request(`${bffUrl}${pagina}`);
+      assert.equal(r.status, 200, pagina);
     }
   });
 });

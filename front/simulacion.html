@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Panel para controlar los módulos simulados (mocks) de M2, M3, M6, M7, M8 y M9.">
+  <title>Simulación de módulos | Bajer</title>
+  <link rel="stylesheet" href="/css/solicitudes.css">
+  <link rel="stylesheet" href="/css/comun.css">
+  <script src="/js/auth.js"></script>
+</head>
+<body>
+  <div class="module-tag" data-modulo="mocks"><b>MOCKS</b> M2 · M3 · M6 · M7 · M8 · M9</div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" data-home-link href="/solicitudes.html" aria-label="Bajer inicio">
+        <span class="brand-mark">B</span>
+        <span class="brand-copy"><strong>Bajer</strong><small>Movilidad urbana</small></span>
+      </a>
+      <div class="sidebar-label">MENÚ PRINCIPAL</div>
+      <nav class="side-nav" aria-label="Menú principal">
+        <a class="nav-item" data-role-link="encargado" href="/solicitudes.html"><span class="nav-icon">▤</span><span>Solicitudes creadas</span></a>
+        <a class="nav-item" data-role-link="encargado" href="/mapa.html"><span class="nav-icon">⌖</span><span>Mapa de conductores</span></a>
+        <a class="nav-item active" data-role-link="encargado" href="/simulacion.html" aria-current="page"><span class="nav-icon">⚙</span><span>Simulación de módulos</span></a>
+      </nav>
+      <div class="sidebar-bottom"><span class="help-icon">?</span><div><strong>Módulos simulados</strong><small>levantar-mocks.js</small></div></div>
+    </aside>
+
+    <main class="main-content">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">MÓDULOS SIMULADOS · ENTORNO DE PRUEBA</p>
+          <h1>Simulación de módulos</h1>
+          <p class="subtitle">Cambiá cómo responden los módulos simulados y mirá qué decidió M3 sobre cada oferta.</p>
+        </div>
+        <div class="header-actions">
+          <div class="client-chip">
+            <span class="client-avatar" id="client-avatar">EN</span>
+            <span><small>ENCARGADO</small><strong id="client-name">Cargando usuario...</strong></span>
+          </div>
+          <button type="button" class="secondary-button" data-logout>Cerrar sesión</button>
+        </div>
+      </header>
+
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+      <section class="stats-grid" aria-label="Actividad de los mocks">
+        <article class="stat-card"><span class="stat-icon">⇄</span><div><p>Lotes recibidos (M3)</p><strong id="lotes">—</strong><small>Tandas de ofertas enviadas por M5</small></div></article>
+        <article class="stat-card"><span class="stat-icon pending-icon">✓</span><div><p>Ofertas respondidas</p><strong id="respondidas">—</strong><small>Respuestas de M3 a M5</small></div></article>
+        <article class="stat-card"><span class="stat-icon vehicle-icon">↗</span><div><p>Viajes creados (M6)</p><strong id="viajes">—</strong><small><span id="reservados">0</span> conductor(es) reservados en el M4 simulado</small></div></article>
+      </section>
+
+      <div class="sim-grid">
+        <section class="sim-card">
+          <h2>Escenario</h2>
+          <p>Los cambios se aplican a los lotes nuevos. Para descartar respuestas pendientes usá «Reiniciar».</p>
+          <form id="config-form">
+            <div class="sim-field">
+              <label for="m3Modo">M3 · respuesta del conductor</label>
+              <select id="m3Modo" name="m3Modo">
+                <option value="aceptar">Aceptar la primera oferta del lote</option>
+                <option value="rechazar">Rechazar todas</option>
+                <option value="silencio">No responder (vencen las ofertas)</option>
+                <option value="alternar">Alternar: un lote acepta, el siguiente rechaza</option>
+                <option value="vencer">Responder tarde (M5 devuelve 410)</option>
+              </select>
+            </div>
+            <div class="sim-field">
+              <label for="m3DemoraMs">M3 · demora antes de responder (ms)</label>
+              <input id="m3DemoraMs" name="m3DemoraMs" type="number" min="0" step="100">
+            </div>
+            <div class="sim-field">
+              <label for="m2Estado">M2 · estado de la cuenta del cliente</label>
+              <select id="m2Estado" name="m2Estado">
+                <option value="ACTIVO">ACTIVO</option>
+                <option value="BLOQUEADO">BLOQUEADO</option>
+                <option value="404">Cliente inexistente (404)</option>
+              </select>
+            </div>
+            <div class="sim-field">
+              <span class="label">M4 simulado</span>
+              <label class="sim-check"><input id="m4SinConductores" type="checkbox"> Sin conductores cercanos</label>
+              <label class="sim-check"><input id="m4Conflicto" type="checkbox"> La próxima reserva responde 409</label>
+              <small>Solo aplica si M5 usa el M4 simulado (puerto 3004). Con el M4 real, se ignora.</small>
+            </div>
+            <div class="sim-actions">
+              <button type="submit" class="btn-primary">Aplicar escenario</button>
+              <button type="button" class="btn-secondary" id="reset-button">Reiniciar mocks</button>
+              <button type="button" class="btn-secondary" id="refresh-button">↻ Actualizar</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="sim-card">
+          <h2>Módulos simulados</h2>
+          <p>Responden con las rutas y cuerpos del contrato de M5. M4 es el único módulo real.</p>
+          <div class="module-list">
+            <div class="module-pill"><b>M2</b>Estado de cuenta</div>
+            <div class="module-pill"><b>M3</b>Ofertas y respuestas</div>
+            <div class="module-pill"><b>M6</b>Alta de viajes</div>
+            <div class="module-pill"><b>M7</b>Tarifas</div>
+            <div class="module-pill"><b>M8</b>Notificaciones</div>
+            <div class="module-pill"><b>M9</b>Reservas</div>
+          </div>
+          <h2>Últimas decisiones de M3</h2>
+          <p id="decisiones-caption">Cargando…</p>
+          <ul id="decisiones" class="decision-list"></ul>
+        </section>
+      </div>
+      <footer class="footer"><span>Bajer Movilidad</span><span>Control de <code>levantar-mocks.js</code>, vía el front de M5</span></footer>
+    </main>
+  </div>
+  <script src="/js/encargado.js"></script>
+  <script src="/js/simulacion.js"></script>
+</body>
+</html>

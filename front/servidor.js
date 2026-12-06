@@ -15,6 +15,12 @@ const KC_URL = (process.env.KEYCLOAK_URL || '').replace(/\/$/, '');
 const KC_REALM = process.env.KEYCLOAK_REALM || '';
 const KC_CLIENT_ID = process.env.KEYCLOAK_CLIENT_ID || '';
 
+// Servicios que el front unificado muestra además de M5. El navegador nunca les habla directo:
+// pasa por este BFF, que exige el token de Keycloak y el rol del encargado.
+const M4_URL = (process.env.M4_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
+const MOCKS_CONTROL_URL = (process.env.MOCKS_CONTROL_URL || 'http://127.0.0.1:3999').replace(/\/$/, '');
+const CAMPOS_SIMULACION = ['m3Modo', 'm3DemoraMs', 'm4SinConductores', 'm4Conflicto', 'm2Estado'];
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -124,6 +130,48 @@ async function apiRequest(route, options = {}) {
   }
 
   return data;
+}
+
+// Llamada a un servicio que no es la API de M5 (M4 real o el control de los mocks).
+async function servicioExterno(nombre, base, route, options = {}) {
+  let response;
+
+  try {
+    response = await fetch(`${base}${route}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      signal: AbortSignal.timeout(3000)
+    });
+  } catch (cause) {
+    const detalle = cause?.cause?.code || cause?.code || cause?.message || String(cause);
+    console.error(`No se pudo contactar ${nombre} en ${base}${route}: ${detalle}`);
+    const error = new Error(`No se pudo contactar ${nombre} en ${base}. Verificá que esté corriendo.`);
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const text = await response.text();
+  let data;
+
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text || `Respuesta no JSON (HTTP ${response.status})` };
+  }
+
+  if (!response.ok) {
+    const error = new Error(data.error || data.detail || `${nombre} respondió HTTP ${response.status}.`);
+    error.statusCode = response.status >= 500 ? 502 : response.status;
+    throw error;
+  }
+
+  return data;
+}
+
+function mensajeAuth(codigo, rol) {
+  return codigo === 403
+    ? `Se requiere el rol ${rol}.`
+    : 'Autenticación requerida o configuración de Keycloak incorrecta.';
 }
 
 function staticFile(res, pathname) {
@@ -511,6 +559,59 @@ http.createServer(async (req, res) => {
     }
   }
 
+  // MAPA DE CONDUCTORES (M4): rol solicitud-be. Se consulta el endpoint de M4 que usaba su propio mapa.
+  if (req.method === 'GET' && url.pathname === '/api/mapa/conductores') {
+    const auth = await requireRole(req, 'solicitud-be');
+    if (auth.error) return json(res, auth.error, { error: mensajeAuth(auth.error, 'solicitud-be') });
+
+    try {
+      const datos = await servicioExterno('M4', M4_URL, '/api/v1/conductores', { headers: { 'Cache-Control': 'no-cache' } });
+      return json(res, 200, {
+        conductores: Array.isArray(datos.conductores) ? datos.conductores : [],
+        generado_en: datos.generado_en || new Date().toISOString()
+      });
+    } catch (error) {
+      return json(res, error.statusCode || 502, { error: error.message || 'No se pudo consultar M4.' });
+    }
+  }
+
+  // SIMULACIÓN (mocks de M2, M3, M6, M7, M8 y M9): rol solicitud-be.
+  // Usa el servidor de control de levantar-mocks.js: GET /estado, POST /config y POST /reset.
+  if (url.pathname.startsWith('/api/simulacion/')) {
+    const auth = await requireRole(req, 'solicitud-be');
+    if (auth.error) return json(res, auth.error, { error: mensajeAuth(auth.error, 'solicitud-be') });
+
+    try {
+      if (req.method === 'GET' && url.pathname === '/api/simulacion/estado') {
+        return json(res, 200, await servicioExterno('el control de los mocks', MOCKS_CONTROL_URL, '/estado'));
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/simulacion/config') {
+        const body = await readBody(req);
+        const cambios = Object.fromEntries(
+          CAMPOS_SIMULACION.filter((campo) => body[campo] !== undefined).map((campo) => [campo, body[campo]])
+        );
+
+        if (Object.keys(cambios).length === 0) {
+          return json(res, 400, { error: `Indicá al menos uno de: ${CAMPOS_SIMULACION.join(', ')}.` });
+        }
+
+        return json(res, 200, await servicioExterno('el control de los mocks', MOCKS_CONTROL_URL, '/config', {
+          method: 'POST',
+          body: JSON.stringify(cambios)
+        }));
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/simulacion/reset') {
+        return json(res, 200, await servicioExterno('el control de los mocks', MOCKS_CONTROL_URL, '/reset', { method: 'POST' }));
+      }
+
+      return json(res, 404, { error: 'Ruta de simulación no encontrada.' });
+    } catch (error) {
+      return json(res, error.statusCode || 502, { error: error.message || 'No se pudo contactar a los mocks.' });
+    }
+  }
+
   // Comprobar conexión con la API de base de datos.
   if (
     req.method === 'GET' &&
@@ -545,4 +646,5 @@ http.createServer(async (req, res) => {
   console.log(`Frontend M5: http://localhost:${PORT}`);
   console.log(`API configurada: ${API_URL}`);
   console.log(`Keycloak: ${KC_URL}/realms/${KC_REALM} (cliente ${KC_CLIENT_ID})`);
+  console.log(`M4 (mapa): ${M4_URL} · Control de mocks: ${MOCKS_CONTROL_URL}`);
 });

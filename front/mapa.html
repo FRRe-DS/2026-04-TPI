@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Mapa de conductores disponibles informado por el módulo M4.">
+  <title>Mapa de conductores | Bajer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/css/solicitudes.css">
+  <link rel="stylesheet" href="/css/comun.css">
+  <script src="/js/auth.js"></script>
+</head>
+<body>
+  <div class="module-tag" data-modulo="M4"><b>M4</b> Ubicación y Disponibilidad</div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" data-home-link href="/solicitudes.html" aria-label="Bajer inicio">
+        <span class="brand-mark">B</span>
+        <span class="brand-copy"><strong>Bajer</strong><small>Movilidad urbana</small></span>
+      </a>
+      <div class="sidebar-label">MENÚ PRINCIPAL</div>
+      <nav class="side-nav" aria-label="Menú principal">
+        <a class="nav-item" data-role-link="encargado" href="/solicitudes.html"><span class="nav-icon">▤</span><span>Solicitudes creadas</span></a>
+        <a class="nav-item active" data-role-link="encargado" href="/mapa.html" aria-current="page"><span class="nav-icon">⌖</span><span>Mapa de conductores</span></a>
+        <a class="nav-item" data-role-link="encargado" href="/simulacion.html"><span class="nav-icon">⚙</span><span>Simulación de módulos</span></a>
+      </nav>
+      <div class="sidebar-bottom"><span class="help-icon">?</span><div><strong>Módulo M4</strong><small>Ubicación y Disponibilidad</small></div></div>
+    </aside>
+
+    <main class="main-content">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">MÓDULO 04 · UBICACIÓN Y DISPONIBILIDAD</p>
+          <h1>Mapa de conductores</h1>
+          <p class="subtitle">Conductores conectados y disponibles según M4. Se actualiza cada 2 segundos.</p>
+        </div>
+        <div class="header-actions">
+          <div class="client-chip">
+            <span class="client-avatar" id="client-avatar">EN</span>
+            <span><small>ENCARGADO</small><strong id="client-name">Cargando usuario...</strong></span>
+          </div>
+          <button type="button" class="secondary-button" data-logout>Cerrar sesión</button>
+        </div>
+      </header>
+
+      <section class="stats-grid" aria-label="Resumen de conductores">
+        <article class="stat-card"><span class="stat-icon">⌖</span><div><p>Total disponibles</p><strong id="total">—</strong><small>Informados por M4</small></div></article>
+        <article class="stat-card"><span class="stat-icon" style="background:#eaf1ff;color:#3478ff">■</span><div><p>Autos</p><strong id="autos">—</strong><small>tipo_vehiculo AUTO</small></div></article>
+        <article class="stat-card"><span class="stat-icon" style="background:#fff0ef;color:#f04b40">■</span><div><p>Motos</p><strong id="motos">—</strong><small>tipo_vehiculo MOTO</small></div></article>
+      </section>
+
+      <section class="map-card">
+        <div class="map-toolbar">
+          <div>
+            <h2>En vivo</h2>
+            <p><span class="live-dot">●</span> <span id="actualizado">Esperando datos…</span></p>
+          </div>
+          <div class="filter-group" role="group" aria-label="Filtrar por tipo de vehículo">
+            <button type="button" class="filter-button activo" data-tipo="AUTO" aria-pressed="true">Autos</button>
+            <button type="button" class="filter-button activo" data-tipo="MOTO" aria-pressed="true">Motos</button>
+          </div>
+        </div>
+        <div id="notice" class="notice" role="status" aria-live="polite"></div>
+        <div id="mapa" aria-label="Mapa de conductores"></div>
+        <div class="map-legend"><span class="leg-auto">■ Auto</span><span class="leg-moto">■ Moto</span></div>
+      </section>
+      <footer class="footer"><span>Bajer Movilidad</span><span>Datos de <code>GET /api/v1/conductores</code> de M4, vía el front de M5</span></footer>
+    </main>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/encargado.js"></script>
+  <script src="/js/mapa.js"></script>
+</body>
+</html>

@@ -2,7 +2,9 @@
   const pgRols = {
     '/ventana-de-solicitud.html': 'clientes-be',
     '/viaje-activo.html': 'clientes-be',
-    '/solicitudes.html': 'solicitud-be'
+    '/solicitudes.html': 'solicitud-be',
+    '/mapa.html': 'solicitud-be',
+    '/simulacion.html': 'solicitud-be'
   };
   const hmRol = {
     'clientes-be': '/ventana-de-solicitud.html',

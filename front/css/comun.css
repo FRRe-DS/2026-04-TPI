@@ -1,0 +1,55 @@
+/* Estilos compartidos por todas las pantallas del front unificado. */
+
+/* Etiqueta fija arriba a la derecha: indica qué módulo muestra la pantalla. */
+.module-tag{position:fixed;top:10px;right:18px;z-index:1200;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d6ebf4;border-radius:999px;background:#ffffffee;color:#4f7182;font:700 10px/1.2 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:.4px;box-shadow:0 6px 18px rgba(20,87,117,.08);pointer-events:none;backdrop-filter:blur(4px)}
+.module-tag b{color:#137fa8;font-weight:850;letter-spacing:.8px}
+.module-tag::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--tag-color,#37b9df)}
+.module-tag[data-modulo="M4"]{--tag-color:#3478ff}
+.module-tag[data-modulo="mocks"]{--tag-color:#e0a226}
+@media(max-width:800px){.module-tag{position:static;margin:8px 12px 0;align-self:flex-end}}
+
+/* Mapa de conductores (M4) */
+.map-card{position:relative;overflow:hidden;background:#fff;border:1px solid #e6eef3;border-radius:16px;box-shadow:0 12px 32px rgba(20,87,117,.07)}
+.map-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid #e3edf2}
+.map-toolbar h2{margin:0;color:#12384b;font-size:16px}
+.map-toolbar p{margin:5px 0 0;color:#8198a5;font-size:11px}
+.live-dot{color:#1a9672;font-weight:850}
+.filter-group{display:flex;gap:8px;flex-wrap:wrap}
+.filter-button{height:36px;padding:0 13px;border:1px solid #dfeaf0;border-radius:9px;background:#fff;color:#8aa0ac;font-size:10px;font-weight:850}
+.filter-button.activo{border-color:#9ddff1;background:#e5f7fd;color:#137fa8}
+#mapa{height:min(62vh,600px);min-height:360px}
+.map-legend{position:absolute;z-index:500;left:16px;bottom:16px;display:flex;gap:14px;padding:9px 14px;border-radius:999px;background:#fff;box-shadow:0 4px 14px #0002;font-size:11px;font-weight:800}
+.leg-auto{color:#3478ff}.leg-moto{color:#f04b40}
+.marcador{width:18px;height:29px;border:2px solid #fff;border-radius:7px;background:#3478ff;box-shadow:0 1px 4px #0005}
+.marcador.moto{width:11px;height:24px;border-radius:6px;background:#f04b40}
+.leaflet-div-icon{background:none;border:0}
+
+/* Panel de simulación */
+.sim-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:18px;align-items:start}
+.sim-card{background:#fff;border:1px solid #e6eef3;border-radius:16px;box-shadow:0 12px 32px rgba(20,87,117,.07);padding:20px}
+.sim-card h2{margin:0 0 4px;color:#12384b;font-size:16px}
+.sim-card > p{margin:0 0 16px;color:#8198a5;font-size:11px;line-height:1.5}
+.sim-field{display:grid;gap:6px;margin-bottom:14px}
+.sim-field label,.sim-field .label{color:#55717f;font-size:11px;font-weight:800}
+.sim-field small{color:#9aadb7;font-size:10px;line-height:1.4}
+.sim-field select,.sim-field input[type=number]{height:38px;padding:0 11px;border:1px solid #dfeaf0;border-radius:9px;background:#fff;color:#244657;font-size:11px}
+.sim-check{display:flex;align-items:center;gap:9px;color:#55717f;font-size:11px;font-weight:700}
+.sim-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:6px}
+.sim-actions button{height:38px;padding:0 14px;border-radius:9px;font-size:11px;font-weight:850}
+.btn-primary{border:0;background:linear-gradient(100deg,#1689b6,#3bbce1);color:#fff}
+.btn-secondary{border:1px solid #dfeaf0;background:#fff;color:#55717f}
+.module-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.module-pill{padding:9px 10px;border:1px solid #e4f3f9;border-radius:10px;background:#f4fbfe;font-size:10px;color:#55717f}
+.module-pill b{display:block;color:#137fa8;font-size:11px;margin-bottom:2px}
+.decision-list{display:grid;gap:7px;margin:0;padding:0;list-style:none;max-height:360px;overflow:auto}
+.decision-list li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:9px 11px;border:1px solid #edf2f5;border-radius:10px;font-size:10px;color:#55717f}
+.decision-list code{font-size:10px;color:#638595}
+.badge{padding:4px 8px;border-radius:7px;font-weight:850;font-size:9px;text-transform:uppercase}
+.badge.aceptado{background:#eafaf4;color:#197b60}.badge.rechazado{background:#fff0f2;color:#a74754}
+.http-ok{color:#197b60;font-weight:800}.http-err{color:#a74754;font-weight:800}
+@media(max-width:1100px){.sim-grid{grid-template-columns:1fr}.module-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Espacio arriba para que la etiqueta del módulo no tape los botones del encabezado. */
+.main-content{padding-top:50px}
+.page-shell{padding-top:48px}
+@media(max-width:800px){.main-content,.page-shell{padding-top:14px}}
