@@ -1,0 +1,902 @@
+diff --git a/frontend/nginx.conf.template b/frontend/nginx.conf.template
+index 6c2f292..94d0a8a 100644
+--- a/frontend/nginx.conf.template
++++ b/frontend/nginx.conf.template
+@@ -5,13 +5,44 @@ server {
+     root /usr/share/nginx/html;
+     index index.html;
+ 
++    # La sesión del conductor en M3 autoriza el acceso y el JWT queda en el servidor.
++    location = /_m3_token {
++        internal;
++        proxy_pass http://m3-app:3003/ui/m4-demo/token;
++        proxy_pass_request_body off;
++        proxy_set_header Content-Length "";
++        proxy_set_header Host $host;
++        proxy_set_header Cookie $http_cookie;
++        proxy_set_header X-Demo-Key "${M4_INTERNAL_PROXY_SECRET}";
++        proxy_set_header X-Original-URI $request_uri;
++    }
++
++    location /m3-demo/ {
++        proxy_pass http://m3-app:3003/ui/m4-demo/;
++        proxy_set_header Host $host;
++        proxy_set_header Cookie $http_cookie;
++    }
++
++    # Las escrituras de ubicación y estado usan la identidad técnica de M3.
++    location ~ ^/api/v1/conductores/[^/]+/(ubicacion|estado-operativo)$ {
++        auth_request /_m3_token;
++        auth_request_set $m4_write_token $upstream_http_x_m4_write_token;
++        proxy_pass ${API_UPSTREAM};
++        proxy_http_version 1.1;
++        proxy_set_header Host $host;
++        proxy_set_header Authorization "Bearer $m4_write_token";
++    }
++
+     location /api {
++        auth_request /_m3_token;
++        auth_request_set $m4_token $upstream_http_x_m4_token;
+         proxy_pass ${API_UPSTREAM};
+         proxy_http_version 1.1;
+         proxy_set_header Host $host;
+         proxy_set_header X-Real-IP $remote_addr;
+         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+         proxy_set_header X-Forwarded-Proto $scheme;
++        proxy_set_header Authorization "Bearer $m4_token";
+     }
+ 
+     location /health {
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 6742d12..019f02d 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -1,7 +1,7 @@
+ import { useState } from 'react'
+ import { ConfigPanel } from './config/ConfigPanel'
+ import { PanelConductores } from './conductores/PanelConductores'
+-import { useHeartbeat } from './conductores/useHeartbeat'
++import { useActualizarConductorM3 } from './conductores/conductorM3'
+ import { MapaCompartido } from './mapa/MapaCompartido'
+ import { useEstadoMapa } from './mapa/mapaStore'
+ import { HealthPanel } from './ui/HealthPanel'
+@@ -18,8 +18,8 @@ const TABS = [
+ type Tab = (typeof TABS)[number]
+ 
+ export default function App() {
++  useActualizarConductorM3()
+   const [tab, setTab] = useState<Tab>(TABS[0])
+-  const ahora = useHeartbeat()
+   const { modo } = useEstadoMapa()
+ 
+   return (
+@@ -27,13 +27,13 @@ export default function App() {
+       <header className="topbar">
+         <div className="marca">
+           <span className="marca-icono" aria-hidden="true">M4</span>
+-          <h1>Simulador M4</h1>
++          <h1>M4 · Ubicación y disponibilidad</h1>
+         </div>
+         <ConfigPanel />
+       </header>
+ 
+       <div className="dashboard">
+-        <section className="workbench" aria-label="Herramientas del simulador">
++        <section className="workbench" aria-label="Herramientas de M4">
+           <nav className="tabs" role="tablist" aria-label="Secciones del simulador">
+             {TABS.map((nombre) => (
+               <button
+@@ -51,7 +51,7 @@ export default function App() {
+             ))}
+           </nav>
+           <div className="tab-panel" id="tab-panel" role="tabpanel">
+-            {tab === 'Conductores y Estado' && <PanelConductores ahora={ahora} />}
++            {tab === 'Conductores y Estado' && <PanelConductores />}
+             {tab === 'Cercanos y Reservas' && <PanelCercanosYReservas />}
+             {tab === 'Rutas y Direcciones' && <PanelRutasYDirecciones />}
+             {tab === 'Salud y Logs' && (
+@@ -76,7 +76,7 @@ export default function App() {
+             </div>
+             <div className="mapa-leyenda" aria-label="Leyenda de colores de pines">
+               <span><i className="leyenda-punto pin-leyenda-conductor" />Conductor</span>
+-              <span><i className="leyenda-punto pin-leyenda-pausado" />Pausado</span>
++              <span><i className="leyenda-punto pin-leyenda-pausado" />Desconectado</span>
+               <span><i className="leyenda-punto pin-leyenda-busqueda" />Búsqueda</span>
+               <span><i className="leyenda-punto pin-leyenda-origen" />Origen ruta</span>
+               <span><i className="leyenda-punto pin-leyenda-destino" />Destino ruta</span>
+diff --git a/frontend/src/conductores/PanelConductores.tsx b/frontend/src/conductores/PanelConductores.tsx
+index da44fe0..bf82fad 100644
+--- a/frontend/src/conductores/PanelConductores.tsx
++++ b/frontend/src/conductores/PanelConductores.tsx
+@@ -1,257 +1,24 @@
+-// Panel de conductores simulados (Etapa 2): alta/baja, heartbeat con
+-// pausa individual y global, y estado del último envío por conductor.
+-// El reloj (para el badge "vencido") lo aporta useHeartbeat.
+-import { useState, type FormEvent } from 'react'
+-import { v5 as uuidv5 } from 'uuid'
+-import { CENTRO_MAPA } from '@/mapa/mapaStore'
+-import { claseBadge, VistaProblema } from '@/ui/VistaProblema'
+-import {
+-  agregarConductor,
+-  alternarPausa,
+-  alternarPausaGlobal,
+-  cambiarEstadoOperativo,
+-  quitarConductor,
+-  setIntervaloSegundos,
+-  useEstadoConductores,
+-  type ConductorSimulado,
+-} from './conductoresStore'
+-import { mensajeParaStatus } from './mensajesError'
+-
+-// Mismo cálculo que app/seed.py: uuid5(NAMESPACE_URL, "tpi-m4-seed-conductor-{n}").
+-// NAMESPACE_URL de la RFC 4122 (igual que uuid.NAMESPACE_URL de Python).
+-const NAMESPACE_URL = '6ba7b811-9dad-11d1-80b4-00c04fd430c8'
+-const CANTIDAD_SEED = 50
+-
+-function uuidSeed(n: number): string {
+-  return uuidv5(`tpi-m4-seed-conductor-${n}`, NAMESPACE_URL)
+-}
+-
+-/** Próximo UUID de la seed que no esté en uso (o uno aleatorio si se usaron todos). */
+-function siguienteSeed(idsExistentes: string[]): string {
+-  for (let n = 1; n <= CANTIDAD_SEED; n++) {
+-    const id = uuidSeed(n)
+-    if (!idsExistentes.includes(id)) return id
+-  }
+-  return crypto.randomUUID()
+-}
+-
+-function TarjetaConductor({
+-  c,
+-  ahora,
+-  pausaGlobal,
+-}: {
+-  c: ConductorSimulado
+-  ahora: number
+-  pausaGlobal: boolean
+-}) {
+-  // Badge "vencido": 30 s (reloj del cliente) sin respuesta exitosa.
+-  const ref = c.ultimoExitoEn ?? c.creadoEn
+-  const pausado = c.pausado || pausaGlobal
+-  const pausaDesde = c.pausaActivaDesde ?? ahora
+-  const ahoraEfectivo =
+-    ahora - c.tiempoPausadoMs - (pausado ? ahora - pausaDesde : 0)
+-  const vencido = ahoraEfectivo - ref > 30_000
+-  const segsDesdeRef = Math.max(0, Math.round((ahoraEfectivo - ref) / 1000))
+-  const estadoOperativo = !c.estadoOperativo.connected
+-    ? 'Desconectado'
+-    : c.estadoOperativo.available
+-      ? 'Disponible'
+-      : 'Ocupado'
+-
+-  return (
+-    <article className="conductor-tarjeta">
+-      <div className="conductor-cabecera">
+-        <code className="conductor-id">{c.id}</code>
+-        <span className={`badge ${pausado ? 'badge-info' : 'badge-ok'}`}>
+-          {pausaGlobal ? 'pausado (global)' : c.pausado ? 'pausado' : 'latiendo'}
+-        </span>
+-        {vencido && <span className="badge badge-error">vencido</span>}
+-        <span className="conductor-acciones">
+-          <button type="button" onClick={() => alternarPausa(c.id)}>
+-            {c.pausado ? 'Reanudar' : 'Pausar'}
+-          </button>
+-          <button type="button" className="btn-peligro" onClick={() => quitarConductor(c.id)}>
+-            Dar de baja
+-          </button>
+-        </span>
+-      </div>
+-
+-      <p className="nota">
+-        Posición: <code>{c.lat.toFixed(5)}</code>, <code>{c.lon.toFixed(5)}</code>
+-        {c.enVuelo ? ' · envío en curso…' : ''}
+-      </p>
+-
+-      <ul className="conductor-estado">
+-        <li>
+-          Último envío:{' '}
+-          {c.ultimoStatus === null ? (
+-            <span className="nota">sin intentos todavía</span>
+-          ) : (
+-            <>
+-              <span className={`badge ${claseBadge(c.ultimoStatus)}`}>{c.ultimoStatus}</span>{' '}
+-              <span className="nota">
+-                {c.ultimoError !== null
+-                  ? mensajeParaStatus(c.ultimoStatus, c.ultimoError.detail)
+-                  : 'respuesta exitosa'}
+-              </span>
+-            </>
+-          )}
+-        </li>
+-        <li>
+-          <span className="nota">code:</span>{' '}
+-          {c.ultimoError?.code !== undefined ? (
+-            <code className="codigo">{c.ultimoError.code}</code>
+-          ) : (
+-            <span className="nota">—</span>
+-          )}
+-        </li>
+-        <li>
+-          <span className="nota">expira_en:</span>{' '}
+-          {c.expiraEn !== null ? (
+-            <code>{c.expiraEn}</code>
+-          ) : (
+-            <span className="nota">—</span>
+-          )}
+-        </li>
+-        <li>
+-          <span className="nota">sin respuesta exitosa desde:</span> {segsDesdeRef} s
+-          {c.ultimoError?.retryAfter !== null && c.ultimoError?.retryAfter !== undefined && (
+-            <span className="nota"> · Retry-After: {c.ultimoError.retryAfter} s</span>
+-          )}
+-        </li>
+-      </ul>
+-
+-      <div className="estado-operativo">
+-        <div className="panel-cabecera">
+-          <strong>Estado operativo</strong>
+-          <span className={`badge ${c.estadoOperativo.connected
+-            ? c.estadoOperativo.available ? 'badge-ok' : 'badge-info'
+-            : 'badge-error'}`}>
+-            {estadoOperativo}
+-          </span>
+-        </div>
+-        <div className="botones-estado">
+-          <button
+-            type="button"
+-            disabled={c.actualizandoEstadoOperativo}
+-            onClick={() => void cambiarEstadoOperativo(c.id, { connected: true, available: true })}
+-          >
+-            Disponible
+-          </button>
+-          <button
+-            type="button"
+-            disabled={c.actualizandoEstadoOperativo}
+-            onClick={() => void cambiarEstadoOperativo(c.id, { connected: true, available: false })}
+-          >
+-            Ocupado
+-          </button>
+-          <button
+-            type="button"
+-            className="btn-peligro"
+-            disabled={c.actualizandoEstadoOperativo}
+-            onClick={() => void cambiarEstadoOperativo(c.id, { connected: false, available: false })}
+-          >
+-            Desconectar
+-          </button>
+-        </div>
+-        <p className="meta">
+-          {c.actualizandoEstadoOperativo
+-            ? 'Actualizando…'
+-            : `Última actualización HTTP: ${c.statusEstadoOperativo ?? '—'}`}
+-        </p>
+-        {c.errorEstadoOperativo?.problem !== null &&
+-          c.errorEstadoOperativo?.problem !== undefined && (
+-            <VistaProblema problem={c.errorEstadoOperativo.problem} />
+-          )}
+-        {c.errorEstadoOperativo !== null && c.errorEstadoOperativo.problem === null && (
+-          <p className="aviso" role="alert">{c.errorEstadoOperativo.message}</p>
+-        )}
+-      </div>
+-    </article>
+-  )
+-}
+-
+-export function PanelConductores({ ahora }: { ahora: number }) {
+-  const { conductores, intervaloMs, pausaGlobal } = useEstadoConductores()
+-
+-  const [id, setId] = useState('')
+-  const idsExistentes = conductores.map((c) => c.id)
+-  const idSugerido = siguienteSeed(idsExistentes)
+-  const idInvalido = id !== '' && !existeUuid(id)
+-  const sinEspacio = idsExistentes.includes(idSugerido)
+-
+-  function alta(e: FormEvent): void {
+-    e.preventDefault()
+-    const final = id.trim() === '' ? idSugerido : id.trim()
+-    if (existeUuid(final) && !idsExistentes.includes(final)) {
+-      agregarConductor(final, CENTRO_MAPA.lat, CENTRO_MAPA.lon)
+-      setId('')
+-    }
+-  }
++import { useConductorM3 } from './conductorM3'
+ 
++/** Muestra el conductor de la sesión de M3 y su última ubicación. */
++export function PanelConductores() {
++  const conductor = useConductorM3()
+   return (
+     <section className="panel">
+-      <div className="panel-cabecera">
+-        <h2>Conductores simulados</h2>
+-        <button type="button" onClick={alternarPausaGlobal}>
+-          {pausaGlobal ? 'Reanudar todo' : 'Pausar todo'}
+-        </button>
++      <div className="subpanel">
++        <h2>Conductor conectado desde M3</h2>
++        {conductor ? (
++          <div>
++            <p><strong>{conductor.name}</strong></p>
++            <p>Estado: {conductor.connected ? 'Conectado' : 'Desconectado'} · {conductor.available ? 'Disponible' : 'No disponible'}</p>
++            <p>Ubicación simulada: {conductor.latitude == null || conductor.longitude == null
++              ? 'Esperando ubicación' : `${conductor.latitude.toFixed(6)}, ${conductor.longitude.toFixed(6)}`}</p>
++            <p>Última actualización: {conductor.updatedAt ? new Date(conductor.updatedAt).toLocaleTimeString() : 'Todavía no hay ubicación'}</p>
++            <p>{conductor.synced ? 'Última ubicación enviada a M4' : 'Esperando confirmación de ubicación de M4'}</p>
++            <a href="http://localhost:3003/ui/availability" target="_blank" rel="noreferrer">Cambiar disponibilidad en M3</a>
++          </div>
++        ) : <p>Iniciá sesión como conductor en M3 para ver sus datos acá.</p>}
+       </div>
+-
+-      <form className="alta-conductor" onSubmit={alta}>
+-        <div className="campo">
+-          <label htmlFor="conductor-id">UUID del conductor</label>
+-          <input
+-            id="conductor-id"
+-            type="text"
+-            placeholder={idSugerido}
+-            value={id}
+-            aria-invalid={idInvalido}
+-            onChange={(e) => setId(e.target.value)}
+-          />
+-          {idInvalido && (
+-            <p className="aviso" role="alert">
+-              El identificador debe ser un UUID (por ejemplo{' '}
+-              <code>{idSugerido}</code>).
+-            </p>
+-          )}
+-          <p className="nota">
+-            Vacío = próximo UUID de la seed (uuid5, igual que app/seed.py). Se agrega en el centro
+-            del mapa; el marcador es arrastrable.{' '}
+-            {sinEspacio && 'Todos los UUID de la seed ya están en uso: se generará uno nuevo.'}
+-          </p>
+-        </div>
+-        <button type="submit" disabled={idInvalido}>
+-          Agregar conductor
+-        </button>
+-      </form>
+-
+-      <div className="campo">
+-        <label htmlFor="intervalo">Intervalo del heartbeat (segundos, 1–29; TTL 30 s)</label>
+-        <input
+-          id="intervalo"
+-          type="number"
+-          min={1}
+-          max={29}
+-          value={Math.round(intervaloMs / 1000)}
+-          onChange={(e) => setIntervaloSegundos(Number(e.target.value))}
+-        />
+-      </div>
+-
+-      {conductores.length === 0 ? (
+-        <p className="nota">Todavía no hay conductores: agregá uno para empezar el heartbeat.</p>
+-      ) : (
+-        <div className="conductores-lista">
+-          {conductores.map((c) => (
+-            <TarjetaConductor key={c.id} c={c} ahora={ahora} pausaGlobal={pausaGlobal} />
+-          ))}
+-        </div>
+-      )}
+     </section>
+   )
+ }
+-
+-/** Validación mínima de UUID (formato 8-4-4-4-12 en hex). */
+-function existeUuid(valor: string): boolean {
+-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(valor)
+-}
+diff --git a/frontend/src/config/ConfigPanel.tsx b/frontend/src/config/ConfigPanel.tsx
+index 581930d..eb279c9 100644
+--- a/frontend/src/config/ConfigPanel.tsx
++++ b/frontend/src/config/ConfigPanel.tsx
+@@ -1,26 +1,17 @@
+ import { avisoUrlBase, setConfigApi, useConfigApi } from './apiConfig'
++import { useConductorM3 } from '../conductores/conductorM3'
+ 
+ export function ConfigPanel() {
+-  const { token, urlBase, preferCode } = useConfigApi()
++  const { urlBase, preferCode } = useConfigApi()
++  const conductor = useConductorM3()
+   const aviso = avisoUrlBase(urlBase)
+   const preferLimpio = preferCode.trim()
+   const preferCodeInvalido = preferLimpio !== '' && !/^\d{3}$/.test(preferLimpio)
+ 
+   return (
+     <div className="config-inline">
+-      <label className="token-campo" htmlFor="token">
+-        <span>Token JWT</span>
+-        <input
+-          id="token"
+-          type="password"
+-          autoComplete="off"
+-          placeholder="Token en memoria"
+-          value={token}
+-          onChange={(e) => setConfigApi({ token: e.target.value })}
+-        />
+-      </label>
+-      <span className={`badge ${token.trim() ? 'badge-ok' : 'badge-info'}`}>
+-        {token.trim() ? 'Cargado' : 'Sin token'}
++      <span className={`badge ${conductor ? 'badge-ok' : 'badge-info'}`}>
++        {conductor ? 'Sesión de M3 conectada' : 'Iniciá sesión como conductor en M3'}
+       </span>
+       <details className="ajustes-api">
+         <summary>Ajustes API</summary>
+diff --git a/frontend/src/mapa/MapaCompartido.tsx b/frontend/src/mapa/MapaCompartido.tsx
+index 297d6ce..fc97386 100644
+--- a/frontend/src/mapa/MapaCompartido.tsx
++++ b/frontend/src/mapa/MapaCompartido.tsx
+@@ -1,16 +1,11 @@
+-// Mapa compartido (Etapa 2): tiles de OpenStreetMap, marcadores de los
+-// conductores simulados (arrastrables) y puntos del modo de click.
++// Mapa compartido: conductor de M3, puntos elegidos y línea orientativa.
+ // RF-4.7: acá NO se loguea nada; las coordenadas solo viven en el store y
+ // en la UI del mapa.
+-import { useMemo } from 'react'
+-import { divIcon, type LeafletMouseEvent, type Marker as LeafletMarker } from 'leaflet'
+-import { MapContainer, Marker, TileLayer, Tooltip, useMapEvents } from 'react-leaflet'
++import { useEffect, useMemo } from 'react'
++import { divIcon, type LeafletMouseEvent } from 'leaflet'
++import { MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
++import { useConductorM3 } from '@/conductores/conductorM3'
+ import 'leaflet/dist/leaflet.css'
+-import {
+-  moverConductor,
+-  useEstadoConductores,
+-  type ConductorSimulado,
+-} from '@/conductores/conductoresStore'
+ import { registrarPunto, useEstadoMapa, CENTRO_MAPA, ZOOM_MAPA, type ModoPunto } from './mapaStore'
+ 
+ // Iconos creados una sola vez (sin churn de DOM en cada re-render).
+@@ -63,28 +58,38 @@ function ManejadorClicks() {
+   return null
+ }
+ 
+-function MarcadorConductor({ c }: { c: ConductorSimulado }) {
+-  return (
+-    <Marker
+-      position={[c.lat, c.lon]}
+-      icon={c.pausado ? ICONO_PAUSADO : ICONO_ACTIVO}
+-      draggable
+-      eventHandlers={{
+-        dragend: (e) => {
+-          const ll = (e.target as LeafletMarker).getLatLng()
+-          moverConductor(c.id, ll.lat, ll.lng)
+-        },
+-      }}
+-    >
+-      <Tooltip direction="top" offset={[0, -8]}>
+-        {c.id}
+-      </Tooltip>
+-    </Marker>
+-  )
++function MarcadorM3() {
++  const conductor = useConductorM3()
++  const map = useMap()
++  const id = conductor?.id
++  const tieneUbicacion = conductor?.latitude != null && conductor.longitude != null
++  useEffect(() => {
++    if (conductor?.latitude != null && conductor.longitude != null) {
++      map.setView([conductor.latitude, conductor.longitude], map.getZoom())
++    }
++    // Centra una vez por conductor; el usuario puede mover el mapa después.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [id, map, tieneUbicacion])
++  if (!conductor || conductor.latitude == null || conductor.longitude == null) return null
++  return <Marker position={[conductor.latitude, conductor.longitude]} icon={conductor.connected ? ICONO_ACTIVO : ICONO_PAUSADO}>
++    <Tooltip direction="top" offset={[0, -8]}>{conductor.name} · M3</Tooltip>
++  </Marker>
++}
++
++function LineaRuta() {
++  const { lineaRuta } = useEstadoMapa()
++  const map = useMap()
++  useEffect(() => {
++    if (lineaRuta) map.fitBounds(lineaRuta.map((p) => [p.lat, p.lon] as [number, number]), { padding: [35, 35], maxZoom: 17 })
++  }, [lineaRuta, map])
++  if (!lineaRuta) return null
++  return <Polyline positions={lineaRuta.map((p) => [p.lat, p.lon] as [number, number])}
++    pathOptions={{ color: '#2475ff', weight: 5, opacity: 0.9 }}>
++    <Tooltip>Recorrido estimado por calles · OSRM</Tooltip>
++  </Polyline>
+ }
+ 
+ export function MapaCompartido() {
+-  const { conductores, pausaGlobal } = useEstadoConductores()
+   const { puntos } = useEstadoMapa()
+ 
+   return (
+@@ -98,12 +103,8 @@ export function MapaCompartido() {
+         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+       />
+       <ManejadorClicks />
+-      {conductores.map((c) => (
+-        <MarcadorConductor
+-          key={c.id}
+-          c={pausaGlobal ? { ...c, pausado: true } : c}
+-        />
+-      ))}
++      <LineaRuta />
++      <MarcadorM3 />
+       {PUNTOS.map((modo) =>
+         puntos[modo] !== null ? (
+           <Marker
+diff --git a/frontend/src/mapa/mapaStore.ts b/frontend/src/mapa/mapaStore.ts
+index b89fc61..85dbd66 100644
+--- a/frontend/src/mapa/mapaStore.ts
++++ b/frontend/src/mapa/mapaStore.ts
+@@ -18,11 +18,13 @@ export const ZOOM_MAPA = 16
+ interface EstadoMapa {
+   modo: ModoClick
+   puntos: Record<ModoPunto, PuntoMapa | null>
++  lineaRuta: PuntoMapa[] | null
+ }
+ 
+ let estado: EstadoMapa = {
+   modo: 'ninguno',
+   puntos: { 'origen-busqueda': null, 'origen-ruta': null, 'destino-ruta': null },
++  lineaRuta: null,
+ }
+ const listeners = new Set<() => void>()
+ 
+@@ -45,7 +47,7 @@ export function registrarPunto(punto: PuntoMapa): void {
+   if (modo === 'ninguno') return
+   const puntos: Record<ModoPunto, PuntoMapa | null> = { ...estado.puntos }
+   puntos[modo] = punto
+-  estado = { ...estado, puntos }
++  estado = { ...estado, modo: 'ninguno', puntos, lineaRuta: modo === 'origen-busqueda' ? estado.lineaRuta : null }
+   notificar()
+ }
+ 
+@@ -53,10 +55,25 @@ export function fijarPunto(modo: ModoPunto, punto: PuntoMapa): void {
+   estado = {
+     ...estado,
+     puntos: { ...estado.puntos, [modo]: punto },
++    lineaRuta: modo === 'origen-busqueda' ? estado.lineaRuta : null,
+   }
+   notificar()
+ }
+ 
++/** Se dibuja sólo si los puntos no cambiaron mientras se calculaba. */
++export function mostrarLineaRuta(origen: PuntoMapa, destino: PuntoMapa, linea: PuntoMapa[]): boolean {
++  if (estado.puntos['origen-ruta'] !== origen || estado.puntos['destino-ruta'] !== destino) return false
++  estado = { ...estado, lineaRuta: linea }
++  notificar()
++  return true
++}
++
++export function limpiarLineaRuta(): void {
++  if (estado.lineaRuta === null) return
++  estado = { ...estado, lineaRuta: null }
++  notificar()
++}
++
+ export function obtenerEstadoMapa(): EstadoMapa {
+   return estado
+ }
+diff --git a/frontend/src/ui/HealthPanel.tsx b/frontend/src/ui/HealthPanel.tsx
+index 145c7bd..7c5807d 100644
+--- a/frontend/src/ui/HealthPanel.tsx
++++ b/frontend/src/ui/HealthPanel.tsx
+@@ -1,7 +1,7 @@
+ // Panel de salud (Etapa 1b): consulta GET /health/live y GET /health/ready.
+ // Ambos endpoints no requieren token. Se muestra siempre el status HTTP y,
+ // si hay error, el problem+json completo (con el `code` tal cual llega).
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import { consultarLiveness, consultarReadiness } from '@/api/endpoints'
+ import { ApiError, esApiError } from '@/api/problem'
+ import { claseBadge, VistaProblema } from './VistaProblema'
+@@ -96,6 +96,13 @@ export function HealthPanel() {
+   const live = useConsulta(consultarLiveness)
+   const ready = useConsulta(consultarReadiness)
+ 
++  useEffect(() => {
++    void live.ejecutar()
++    void ready.ejecutar()
++    // Se consulta una vez al abrir la pestaña; los botones permiten repetirlo.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
+   return (
+     <section className="panel">
+       <h2>Panel de salud</h2>
+@@ -105,7 +112,7 @@ export function HealthPanel() {
+       <div className="salud-fila">
+         <div className="salud-item">
+           <h3>
+-            Liveness <code>GET /health/live</code>
++            Servicio activo <code>GET /health/live</code>
+           </h3>
+           <button onClick={live.ejecutar} disabled={live.estado.cargando}>
+             {live.estado.cargando ? 'Consultando…' : 'Consultar'}
+@@ -114,7 +121,7 @@ export function HealthPanel() {
+         </div>
+         <div className="salud-item">
+           <h3>
+-            Readiness <code>GET /health/ready</code>
++            Servicio listo <code>GET /health/ready</code>
+           </h3>
+           <button onClick={ready.ejecutar} disabled={ready.estado.cargando}>
+             {ready.estado.cargando ? 'Consultando…' : 'Consultar'}
+diff --git a/frontend/src/ui/RequestLogPanel.tsx b/frontend/src/ui/RequestLogPanel.tsx
+index 209bdb9..a454f84 100644
+--- a/frontend/src/ui/RequestLogPanel.tsx
++++ b/frontend/src/ui/RequestLogPanel.tsx
+@@ -21,8 +21,9 @@ export function RequestLogPanel() {
+         </button>
+       </div>
+       <p className="nota">
+-        RF-4.7: se registra solo la ruta, sin query string — nunca aparecen coordenadas en el
+-        log. Máximo 200 entradas en memoria.
++        Muestra las operaciones hechas desde esta pantalla. Para ver los envíos de M3 al backend de M4,
++        usá <code>bash scripts/defensa.sh logs</code> en la carpeta APLICACION.
++        Se guarda sólo la ruta, sin coordenadas. Máximo 200 entradas en memoria.
+       </p>
+ 
+       {entradas.length === 0 ? (
+diff --git a/frontend/src/ui/WorkbenchPanels.tsx b/frontend/src/ui/WorkbenchPanels.tsx
+index bc73362..8b388f7 100644
+--- a/frontend/src/ui/WorkbenchPanels.tsx
++++ b/frontend/src/ui/WorkbenchPanels.tsx
+@@ -1,5 +1,6 @@
+-import { useState, type FormEvent } from 'react'
++import { useEffect, useRef, useState, type FormEvent } from 'react'
+ import { v4 as uuidv4 } from 'uuid'
++import { useConductorM3 } from '@/conductores/conductorM3'
+ import {
+   buscarCercanos,
+   cambiarReservaTemporal,
+@@ -18,7 +19,7 @@ import type {
+   OpReserva,
+   TipoVehiculo,
+ } from '@/api/types'
+-import { fijarPunto, setModoClick, useEstadoMapa, type ModoPunto, type PuntoMapa } from '@/mapa/mapaStore'
++import { fijarPunto, limpiarLineaRuta, mostrarLineaRuta, obtenerEstadoMapa, setModoClick, useEstadoMapa, type ModoPunto, type PuntoMapa } from '@/mapa/mapaStore'
+ import { claseBadge, VistaProblema } from './VistaProblema'
+ 
+ type ResultadoCercanos = Exito200<OpCercanos>
+@@ -27,6 +28,22 @@ type ResultadoGeocodificacion = Exito200<OpGeocodificacion>
+ type CambioReserva = CuerpoJson<OpReserva>
+ type ResultadoReserva = Exito200<OpReserva> | Exito201<OpReserva>
+ 
++// M4 estima distancia y tiempo; OSRM aporta los puntos para dibujar las calles.
++async function obtenerTrazado(origen: PuntoMapa, destino: PuntoMapa): Promise<PuntoMapa[]> {
++  const puntos = `${origen.lon},${origen.lat};${destino.lon},${destino.lat}`
++  const respuesta = await fetch(`https://router.project-osrm.org/route/v1/driving/${puntos}?overview=full&geometries=geojson&steps=false`, {
++    signal: AbortSignal.timeout(8000),
++  })
++  if (!respuesta.ok) throw new Error('No se pudo obtener el trazado.')
++  const datos = await respuesta.json()
++  const coordenadas: unknown = datos.routes?.[0]?.geometry?.coordinates
++  if (datos.code !== 'Ok' || !Array.isArray(coordenadas) || coordenadas.length < 2) throw new Error('Sin ruta disponible.')
++  return coordenadas.map((punto: unknown) => {
++    if (!Array.isArray(punto) || typeof punto[0] !== 'number' || typeof punto[1] !== 'number') throw new Error('Ruta inválida.')
++    return { lat: punto[1], lon: punto[0] }
++  })
++}
++
+ function normalizarError(error: unknown): ApiError {
+   return esApiError(error)
+     ? error
+@@ -52,6 +69,7 @@ function Coordenadas({ punto }: { punto: PuntoMapa | null }) {
+ }
+ 
+ export function PanelCercanosYReservas() {
++  const conductorM3 = useConductorM3()
+   const { puntos, modo } = useEstadoMapa()
+   const origen = puntos['origen-busqueda']
+   const [tipoVehiculo, setTipoVehiculo] = useState<TipoVehiculo>('AUTO')
+@@ -64,6 +82,7 @@ export function PanelCercanosYReservas() {
+   const [buscando, setBuscando] = useState(false)
+ 
+   const [conductorId, setConductorId] = useState('')
++  useEffect(() => { setConductorId(conductorM3?.id ?? '') }, [conductorM3?.id])
+   const [solicitudId, setSolicitudId] = useState(() => uuidv4())
+   const [idempotencyKey, setIdempotencyKey] = useState(() => uuidv4())
+   const [ultimaOperacion, setUltimaOperacion] = useState<{
+@@ -79,12 +98,26 @@ export function PanelCercanosYReservas() {
+   const [errorReserva, setErrorReserva] = useState<ApiError | null>(null)
+   const [reservando, setReservando] = useState(false)
+ 
+-  async function ejecutarBusqueda(event: FormEvent): Promise<void> {
+-    event.preventDefault()
++  useEffect(() => {
++    if (!origen && conductorM3?.latitude != null && conductorM3.longitude != null) {
++      fijarPunto('origen-busqueda', { lat: conductorM3.latitude, lon: conductorM3.longitude })
++    }
++  }, [origen, conductorM3?.latitude, conductorM3?.longitude])
++
++  useEffect(() => {
++    if (!origen || !conductorM3) return
++    void ejecutarBusqueda()
++    const timer = window.setInterval(() => { void ejecutarBusqueda() }, 10000)
++    return () => window.clearInterval(timer)
++    // La búsqueda se actualiza cuando cambia el origen, el filtro o la sesión.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [origen?.lat, origen?.lon, tipoVehiculo, limite, conductorM3?.id])
++
++  async function ejecutarBusqueda(event?: FormEvent): Promise<void> {
++    event?.preventDefault()
+     if (!origen) return
+     setBuscando(true)
+     setErrorBusqueda(null)
+-    setBusqueda(null)
+     try {
+       const respuesta = await buscarCercanos({
+         origen_latitud: origen.lat,
+@@ -96,6 +129,7 @@ export function PanelCercanosYReservas() {
+         setBusqueda({ resultado: respuesta.cuerpo, status: respuesta.status })
+       }
+     } catch (error) {
++      setBusqueda(null)
+       setErrorBusqueda(normalizarError(error))
+     } finally {
+       setBuscando(false)
+@@ -167,6 +201,7 @@ export function PanelCercanosYReservas() {
+           </button>
+         </div>
+         <p>Origen: <Coordenadas punto={origen} /></p>
++        <p className="nota">Se usa la ubicación de M3 al abrir esta pestaña. Podés elegir otro punto en el mapa; la lista se actualiza cada 10 segundos.</p>
+         <form className="form-grid" onSubmit={(event) => void ejecutarBusqueda(event)}>
+           <label className="campo">
+             Tipo de vehículo
+@@ -202,7 +237,11 @@ export function PanelCercanosYReservas() {
+                   <tbody>
+                     {busqueda.resultado.conductores.map((candidato) => (
+                       <tr key={candidato.conductor_id}>
+-                        <td><code>{candidato.conductor_id}</code></td>
++                        <td>
++                          <strong>{candidato.conductor_id === conductorM3?.id
++                            ? `${conductorM3.name} (vos)` : 'Conductor cercano'}</strong>
++                          <br /><code>{candidato.conductor_id}</code>
++                        </td>
+                         <td>{candidato.tipo_vehiculo}</td>
+                         <td>{candidato.distancia_origen_km} km</td>
+                         <td>{candidato.eta_retiro_minutos ?? '—'} min</td>
+@@ -277,7 +316,9 @@ export function PanelRutasYDirecciones() {
+     resultado: ResultadoRuta
+   } | null>(null)
+   const [errorRuta, setErrorRuta] = useState<ApiError | null>(null)
++  const [errorTrazado, setErrorTrazado] = useState(false)
+   const [calculando, setCalculando] = useState(false)
++  const solicitudActual = useRef(0)
+   const [direccion, setDireccion] = useState('')
+   const [localidad, setLocalidad] = useState('Resistencia')
+   const [pais, setPais] = useState('AR')
+@@ -288,11 +329,28 @@ export function PanelRutasYDirecciones() {
+   const [errorGeocodificacion, setErrorGeocodificacion] = useState<ApiError | null>(null)
+   const [geocodificando, setGeocodificando] = useState(false)
+ 
++  useEffect(() => {
++    // Si cambia un punto, se descarta cualquier cálculo anterior.
++    solicitudActual.current++
++    setRuta(null)
++    setErrorRuta(null)
++    setErrorTrazado(false)
++    setCalculando(false)
++    limpiarLineaRuta()
++    if (origen && destino) void calcularRuta()
++    return () => { solicitudActual.current++ }
++    // Los puntos y el tipo de vehículo son los únicos datos de la consulta.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [origen, destino, tipoVehiculo])
++
+   async function calcularRuta(): Promise<void> {
+     if (!origen || !destino) return
++    const solicitud = ++solicitudActual.current
+     setCalculando(true)
+     setErrorRuta(null)
++    setErrorTrazado(false)
+     setRuta(null)
++    limpiarLineaRuta()
+     try {
+       const respuesta = await estimarRuta({
+         origen_latitud: origen.lat,
+@@ -301,11 +359,24 @@ export function PanelRutasYDirecciones() {
+         destino_longitud: destino.lon,
+         tipo_vehiculo: tipoVehiculo,
+       } satisfies ConsultaQuery<OpEstimacion>)
+-      if (respuesta.cuerpo) setRuta({ status: respuesta.status, resultado: respuesta.cuerpo })
++      const puntosActuales = obtenerEstadoMapa().puntos
++      if (solicitud === solicitudActual.current && respuesta.cuerpo && puntosActuales['origen-ruta'] === origen && puntosActuales['destino-ruta'] === destino) {
++        setRuta({ status: respuesta.status, resultado: respuesta.cuerpo })
++        try {
++          const trazado = await obtenerTrazado(origen, destino)
++          if (solicitud === solicitudActual.current) mostrarLineaRuta(origen, destino, trazado)
++        } catch {
++          const actuales = obtenerEstadoMapa().puntos
++          if (solicitud === solicitudActual.current && actuales['origen-ruta'] === origen && actuales['destino-ruta'] === destino) setErrorTrazado(true)
++        }
++      }
+     } catch (error) {
+-      setErrorRuta(normalizarError(error))
++      const puntosActuales = obtenerEstadoMapa().puntos
++      if (solicitud === solicitudActual.current && puntosActuales['origen-ruta'] === origen && puntosActuales['destino-ruta'] === destino) {
++        setErrorRuta(normalizarError(error))
++      }
+     } finally {
+-      setCalculando(false)
++      if (solicitud === solicitudActual.current) setCalculando(false)
+     }
+   }
+ 
+@@ -340,6 +411,7 @@ export function PanelRutasYDirecciones() {
+       <section className="subpanel">
+         <h2>Estimación de ruta</h2>
+         <p className="nota">GET /api/v1/rutas/estimacion</p>
++        <p className="nota">Marcá el origen y el destino en el mapa. La ruta se calcula automáticamente.</p>
+         <div className="ruta-puntos">
+           <div>
+             <button type="button" className={modo === 'origen-ruta' ? 'btn-seleccionado' : ''} onClick={() => setModoClick(modo === 'origen-ruta' ? 'ninguno' : 'origen-ruta')}>
+@@ -356,7 +428,7 @@ export function PanelRutasYDirecciones() {
+         </div>
+         <label className="campo">
+           Perfil de vehículo
+-          <select value={tipoVehiculo} onChange={(e) => setTipoVehiculo(e.target.value as TipoVehiculo)}>
++          <select value={tipoVehiculo} onChange={(e) => { setTipoVehiculo(e.target.value as TipoVehiculo); setRuta(null); setErrorTrazado(false); limpiarLineaRuta() }}>
+             <option value="AUTO">AUTO</option>
+             <option value="MOTO">MOTO</option>
+           </select>
+@@ -371,6 +443,8 @@ export function PanelRutasYDirecciones() {
+             <p>Distancia: <strong>{ruta.resultado.distancia_estimada_km} km</strong></p>
+             <p>ETA: <strong>{ruta.resultado.eta_minutos} min</strong></p>
+             <p>Fuente: <code>{ruta.resultado.fuente}</code></p>
++            <p className="nota">M4 estima distancia y tiempo. La línea por calles la calcula OSRM con Internet a partir del origen y destino seleccionados.</p>
++            {errorTrazado && <p className="aviso" role="alert">No se pudo dibujar la ruta por calles. Revisá la conexión a Internet y volvé a intentar.</p>}
+           </div>
+         )}
+       </section>
+diff --git a/frontend/src/conductores/conductorM3.ts b/frontend/src/conductores/conductorM3.ts
+new file mode 100644
+index 0000000..9470619
+--- /dev/null
++++ b/frontend/src/conductores/conductorM3.ts
+@@ -0,0 +1,50 @@
++import { useEffect, useSyncExternalStore } from 'react'
++
++export interface ConductorM3 {
++  id: string
++  name: string
++  connected: boolean
++  available: boolean
++  latitude: number | null
++  longitude: number | null
++  updatedAt: string | null
++  synced: boolean
++}
++
++let conductor: ConductorM3 | null = null
++const listeners = new Set<() => void>()
++
++function actualizar(value: ConductorM3 | null) {
++  conductor = value
++  listeners.forEach((listener) => listener())
++}
++
++export function useConductorM3(): ConductorM3 | null {
++  return useSyncExternalStore((listener) => {
++    listeners.add(listener)
++    return () => { listeners.delete(listener) }
++  }, () => conductor, () => conductor)
++}
++
++/** Consulta la sesión de M3; la UI sólo muestra la posición que M3 envía. */
++export function useActualizarConductorM3() {
++  useEffect(() => {
++    let activo = true
++    async function consultar() {
++      try {
++        const response = await fetch('/m3-demo/me', { cache: 'no-store' })
++        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
++          if (activo) actualizar(null)
++          return
++        }
++        const datos = await response.json() as ConductorM3
++        if (activo) actualizar(datos)
++      } catch {
++        if (activo) actualizar(null)
++      }
++    }
++    void consultar()
++    const timer = window.setInterval(() => { void consultar() }, 2000)
++    return () => { activo = false; window.clearInterval(timer) }
++  }, [])
++}

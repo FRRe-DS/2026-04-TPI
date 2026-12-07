@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta th:if="${page == 'location'}" http-equiv="refresh" content="2">
+    <title th:text="${title} + ' · M3'">M3</title>
+    <link rel="stylesheet" th:href="@{/css/workspace.css}">
+  </head>
+  <body>
+
+    <!-- Navegación compartida para conductores y operadores. -->
+    <th:block th:fragment="navigation">
+      <header class="mobile-bar">
+        <a th:href="${homePath}" class="mobile-brand">M3 · Conductores</a>
+        <button id="menu-toggle" type="button" aria-controls="workspace-navigation" aria-expanded="false" aria-label="Abrir menú">☰ <span>Menú</span></button>
+      </header>
+      <button class="menu-backdrop" id="menu-backdrop" type="button" aria-label="Cerrar menú" hidden></button>
+      <nav class="workspace-nav" id="workspace-navigation" aria-label="Navegación principal">
+        <div class="sidebar-heading">
+          <a class="brand" th:href="${homePath}"><span class="brand-mark">M3</span><span>Conductores<small>y vehículos</small></span></a>
+          <button class="menu-close" id="menu-close" type="button" aria-label="Cerrar menú">×</button>
+        </div>
+        <p class="nav-section" th:if="${hasDriverRole}">MI ESPACIO</p>
+        <div class="nav-links" th:if="${hasDriverRole}">
+          <a href="/ui/profile"><span class="nav-symbol" aria-hidden="true">◉</span> Mi perfil</a>
+          <a href="/ui/vehicles"><span class="nav-symbol" aria-hidden="true">▤</span> Vehículos</a>
+          <a href="/ui/documents"><span class="nav-symbol" aria-hidden="true">▣</span> Documentación</a>
+          <a href="/ui/qualification"><span class="nav-symbol" aria-hidden="true">◇</span> Habilitación</a>
+          <a href="/ui/availability"><span class="nav-symbol" aria-hidden="true">◎</span> Disponibilidad</a>
+          <a href="/ui/location"><span class="nav-symbol" aria-hidden="true">⌁</span> Ubicación simulada</a>
+          <a th:unless="${defense}" href="/ui/offers"><span class="nav-symbol" aria-hidden="true">↗</span> Pedidos</a>
+          <a th:unless="${defense}" href="/ui/trip"><span class="nav-symbol" aria-hidden="true">⌁</span> Viaje actual</a>
+          <a href="/ui/customer-ratings"><span class="nav-symbol" aria-hidden="true">☆</span> Valoraciones</a>
+          <a th:if="${showCreateProfile}" href="/ui/register"><span class="nav-symbol" aria-hidden="true">+</span> Crear perfil</a>
+        </div>
+        <p class="nav-section" th:if="${hasOperatorRole}">GESTIÓN</p>
+        <div class="nav-links" th:if="${hasOperatorRole}">
+          <a href="/ui/operator/drivers?estado=revisar" data-nav-match="query"><span class="nav-symbol" aria-hidden="true">◔</span> Por revisar<span class="nav-count" th:if="${pendingReviews > 0}" th:text="${pendingReviews}" th:attr="aria-label=${pendingReviews + ' conductores por revisar'}"></span></a>
+          <a href="/ui/operator/drivers" data-nav-match="query"><span class="nav-symbol" aria-hidden="true">▦</span> Todos los conductores</a>
+        </div>
+        <div class="sidebar-bottom">
+          <th:block th:with="shown=${sessionUser != '' ? sessionUser : sessionRole}">
+            <p class="session-user" th:if="${shown != ''}"><span class="session-avatar" aria-hidden="true" th:text="${#strings.toUpperCase(#strings.substring(shown,0,1))}"></span><span><strong th:text="${shown}"></strong><small th:text="${sessionUser != '' and sessionRole != '' ? sessionRole : 'Sesión iniciada con M1'}"></small></span></p>
+          </th:block>
+          <form method="post" th:action="@{/logout}" class="logout-form">
+            <button class="nav-logout">Cerrar sesión <span aria-hidden="true">↗</span></button>
+          </form>
+        </div>
+      </nav>
+      <script defer src="/js/workspace.js"></script>
+    </th:block>
+    <main class="workspace-main">
+      <header th:unless="${page == 'operator'}">
+        <h1 th:text="${title}"></h1>
+      </header>
+      <p th:if="${success}" class="notice success" role="status" th:text="${success}"></p>
+      <p th:if="${error}" class="notice error" role="alert" th:text="${error}"></p>
+
+      <!-- Crear el perfil del conductor. -->
+      <section th:if="${page == 'register'}" class="panel">
+        <p>Creá el perfil asociado a tu sesión actual.</p>
+        <form method="post" th:action="@{/ui/register}">
+          <label>Nombre completo<input name="name" required maxlength="100" placeholder="Ej. Ana Gómez"></label>
+          <button>Crear perfil</button>
+        </form>
+      </section>
+
+      <!-- Vehículos registrados y acceso al formulario de alta. -->
+      <section th:if="${page == 'vehicles'}">
+        <div class="panel">
+          <h2>Vehículos registrados</h2>
+          <p th:if="${#lists.isEmpty(vehicles)}">Todavía no registraste vehículos.</p>
+          <div class="cards">
+            <article th:each="v : ${vehicles}" class="vehicle">
+              <span class="status-pill" th:attr="data-status=${v.qualificationStatus}" th:text="${v.qualificationStatus}"></span>
+              <h3 th:text="${v.make + ' ' + v.model}"></h3>
+              <p th:text="${v.plate + ' · ' + v.modelYear + ' · ' + v.vehicleType}"></p>
+              <p th:if="${v.color != null}" th:text="${v.color + ' · ' + v.capacity + ' pasajeros'}"></p>
+              <p th:unless="${#sets.isEmpty(v.serviceCategories)}" th:text="${v.serviceCategories}"></p>
+              <a href="/ui/documents">Gestionar documentación</a>
+            </article>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Registrar vehículo</h2>
+          <p>Completá sus datos y elegí los servicios que ofrece.</p>
+          <a class="button" href="/ui/vehicles/register">Registrar auto o moto</a>
+        </div>
+      </section>
+
+      <!-- Licencia y documentación de los vehículos. -->
+      <section th:if="${page == 'documents'}">
+        <div class="panel">
+          <h2>Licencia de conducir</h2>
+          <p>Registrá o renová tu licencia y consultá todas sus revisiones.</p>
+          <a class="button" th:href="@{/ui/drivers/{id}/documents(id=${driver.id})}">Gestionar licencia</a>
+        </div>
+        <div class="panel">
+          <h2>Documentación del vehículo</h2>
+          <p th:if="${#lists.isEmpty(vehicles)}">Primero <a href="/ui/vehicles">registrá un vehículo</a>.</p>
+          <form th:unless="${#lists.isEmpty(vehicles)}" method="post" th:action="@{/ui/documents/vehicle}" class="form-grid" data-document-form>
+            <label>Vehículo<select name="vehicleId" required><option th:each="v : ${vehicles}" th:value="${v.id}" th:text="${v.plate + ' · ' + v.make}"></option></select></label>
+            <label>Documento<select name="documentType"><option value="INSURANCE">Seguro</option><option value="VEHICLE_REGISTRATION">Cédula del vehículo</option></select></label>
+            <label>Número<input name="documentNumber" minlength="3" maxlength="80" placeholder="Ej. PÓL-123456" data-document-number required><small class="hint">Entre 3 y 80 caracteres, con al menos un número.</small></label>
+            <label>Entidad emisora (opcional)<input name="issuingEntity" maxlength="100" placeholder="Ej. La Segunda Seguros" data-document-issuer><small class="hint">Si la completás, debe contener letras.</small></label>
+            <label>Emisión<input name="issuedAt" type="date" th:attr="max=${today}" data-document-issued required></label>
+            <label>Vencimiento<input name="validUntil" type="date" data-document-expiry required><small class="hint">Debe ser posterior a la emisión. Se permite registrar documentos vencidos.</small></label>
+            <button type="submit">Registrar documento</button>
+          </form>
+        </div>
+        <div class="panel" th:replace="~{workspace :: documentHistory}"></div>
+      </section>
+
+      <!-- Solicitud de disponibilidad y estado de sincronización con M4. -->
+      <section th:if="${page == 'availability'}">
+        <div class="panel">
+          <h2>Estado de tu solicitud</h2>
+          <p th:if="${intent == null}">Todavía no enviaste una solicitud de disponibilidad.</p>
+          <div th:if="${intent != null}">
+            <p>Sincronización: <strong th:text="${intent.status}"></strong></p>
+            <p th:if="${intent.status.name() == 'APPLIED'}" class="notice success">Disponibilidad sincronizada con M4.</p>
+            <p th:if="${intent.status.name() == 'RETRYING' or intent.status.name() == 'FAILED'}" class="notice error">No se pudo sincronizar la disponibilidad con M4.</p>
+            <p>Versión solicitada: <span th:text="${intent.desiredVersion}"></span> · Confirmada: <span th:text="${intent.appliedVersion}"></span></p>
+            <form th:if="${intent.status.name() == 'FAILED'}" method="post" th:action="@{/ui/availability/retry}">
+              <button>Reintentar sincronización</button>
+            </form>
+            <p th:text="${intent.connected ? 'Conexión solicitada' : 'Desconexión solicitada'}"></p>
+            <p th:text="${intent.available ? 'Disponibilidad solicitada' : 'No disponible'}"></p>
+          </div>
+          <p class="notice">La solicitud se guarda en M3. La disponibilidad efectiva requiere la confirmación de M4.</p>
+        </div>
+        <div class="panel"><h2>Cambiar disponibilidad</h2><p>Para estar disponible, el conductor y el vehículo deben estar aprobados, con licencia, seguro y cédula aprobados y vigentes.</p>
+<p th:if="${#lists.isEmpty(vehicles)}">Primero <a href="/ui/vehicles">registrá un vehículo</a>.</p>
+<form th:unless="${#lists.isEmpty(vehicles)}" method="post" th:action="@{/ui/availability}">
+<input type="hidden" name="idempotencyKey" th:value="${idempotencyKey}">
+<label>Vehículo<select name="vehicleId" required><option th:each="v : ${vehicles}" th:value="${v.id}" th:text="${v.plate + ' · ' + v.qualificationStatus}"></option></select></label>
+<label class="check"><input type="checkbox" name="connected" value="true" th:checked="${intent != null and intent.connected}"> Quiero conectarme</label>
+<label class="check"><input type="checkbox" name="available" value="true" th:checked="${intent != null and intent.available}"> Quiero recibir viajes</label>
+<button type="submit">Guardar solicitud</button></form>
+<a href="/ui/availability">Actualizar sincronización</a> · <a href="/ui/location">Ver ubicación simulada</a></div>
+      </section>
+
+      <!-- Ubicación simulada del conductor. -->
+      <section th:if="${page == 'location'}">
+        <div class="panel">
+          <p>Ubicación simulada para fines de demostración. El backend genera las coordenadas; esta pantalla se actualiza cada 2 segundos.</p>
+          <p>Conductor: <strong th:text="${driver.displayName}"></strong></p>
+          <p th:text="${intent != null and intent.connected ? 'Estado: Conectado' : 'Estado: Desconectado'}"></p>
+          <p th:text="${intent != null and intent.effectiveAvailable() ? 'Disponible: Sí' : 'Disponible: No'}"></p>
+          <p th:if="${location == null}">Esperando la primera ubicación. Conectate desde Disponibilidad.</p>
+          <div th:if="${location != null}">
+            <p>Latitud: <strong th:text="${location.latitude}"></strong></p>
+            <p>Longitud: <strong th:text="${location.longitude}"></strong></p>
+            <p>Última actualización: <span th:text="${location.recordedAt}"></span></p>
+            <p class="notice" th:classappend="${location.m4Synced ? 'success' : 'error'}"
+ th:text="${location.m4Synced ? '✓ Última ubicación sincronizada con M4' : 'No se pudo enviar la ubicación a M4.'}"></p>
+          </div>
+          <a href="/ui/availability">Cambiar disponibilidad</a>
+        </div>
+      </section>
+
+      <!-- Pedidos pendientes y acciones disponibles. -->
+      <section th:if="${page == 'offers'}">
+        <div class="panel">
+          <h2>Ofertas de viaje</h2>
+          <p th:if="${#lists.isEmpty(offers)}">No tenés pedidos pendientes. Las nuevas ofertas de M5 aparecerán acá.</p>
+          <div class="cards">
+            <article th:each="offer : ${offers}" class="vehicle offer-card">
+              <span class="status-pill" data-status="PENDING">Nuevo pedido</span>
+              <dl class="detail-grid">
+                <div>
+                  <dt>Origen</dt>
+                  <dd th:text="${offer.origen.direccion != null ? offer.origen.direccion : offer.origen.latitud + ', ' + offer.origen.longitud}"></dd>
+                </div>
+                <div>
+                  <dt>Destino</dt>
+                  <dd th:text="${offer.destino.direccion != null ? offer.destino.direccion : offer.destino.latitud + ', ' + offer.destino.longitud}"></dd>
+                </div>
+                <div>
+                  <dt>Tipo de servicio</dt>
+                  <dd th:text="${offer.tipoServicio}"></dd>
+                </div>
+                <div>
+                  <dt>Vence</dt>
+                  <dd th:text="${offer.venceEn}"></dd>
+                </div>
+              </dl>
+              <p th:unless="${legacyOffersEnabled}" class="hint">La oferta se acepta o rechaza directamente en M5.</p>
+              <div class="actions" th:if="${legacyOffersEnabled}">
+                <form method="post" th:action="@{/ui/offers/{id}/decision(id=${offer.id})}">
+                  <input type="hidden" name="decision" value="RECHAZADO">
+                  <button type="submit" class="secondary">Rechazar</button>
+                </form>
+                <form method="post" th:action="@{/ui/offers/{id}/decision(id=${offer.id})}">
+                  <input type="hidden" name="decision" value="ACEPTADO">
+                  <button type="submit">Aceptar</button>
+                </form>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Información del viaje actual. -->
+      <section th:if="${page == 'trip'}">
+        <div class="panel" th:if="${trip == null}">
+          <h2>No tenés un viaje asignado</h2>
+          <p>Cuando aceptes un pedido de M5, el viaje aparecerá en esta pantalla.</p>
+          <a class="button" href="/ui/offers">Ver pedidos</a>
+          <p th:if="${ratingSummary.cantidad > 0}">Promedio recibido: <strong th:text="${#numbers.formatDecimal(ratingSummary.promedio, 1, 1) + '/5'}"></strong>
+· <span th:text="${ratingSummary.cantidad}"></span> calificaciones</p>
+        </div>
+        <div class="panel" th:if="${trip != null}">
+          <div class="heading-row">
+            <div>
+              <span class="status-pill" data-status="BUSY">OCUPADO</span>
+              <h2>Viaje aceptado</h2>
+            </div>
+          </div>
+          <p><strong>Origen:</strong> <span th:text="${trip.origen.direccion != null ? trip.origen.direccion : trip.origen.latitud + ', ' + trip.origen.longitud}"></span></p>
+          <p><strong>Destino:</strong> <span th:text="${trip.destino.direccion != null ? trip.destino.direccion : trip.destino.latitud + ', ' + trip.destino.longitud}"></span></p>
+          <p th:if="${trip.idViaje != null}"><strong>Viaje (M6):</strong> <span th:text="${trip.idViaje}"></span></p>
+          <p class="hint">El viaje lo gestiona M6: llegar, iniciar y finalizar se hacen allí con tu propia sesión. Cuando termine, marcá que quedás disponible.</p>
+          <div id="trip-location" data-poll-ms="5000">
+            <h3>Ubicación simulada</h3>
+            <p>Latitud: <strong id="location-latitude" th:text="${location == null ? 'Esperando primera posición…' : location.latitude}"></strong></p>
+            <p>Longitud: <strong id="location-longitude" th:text="${location == null ? 'Esperando primera posición…' : location.longitude}"></strong></p>
+            <p>Actualizada: <time id="location-updated" th:text="${location == null ? 'Esperando actualización' : location.recordedAt}"></time></p>
+            <p id="location-sync" th:class="${location != null and location.m4Synced ? 'notice success' : 'notice'}" th:text="${location != null and location.m4Synced ? '✓ Ubicación sincronizada con M4' : 'Enviando ubicación a M4'}"></p>
+            <p class="hint">Ubicación simulada para fines de demostración.</p>
+          </div>
+          <form method="post" th:action="@{/ui/trip/available}">
+            <button type="submit">Quedar disponible</button>
+          </form>
+          <p th:if="${ratingSummary.cantidad > 0}">Promedio recibido: <strong th:text="${#numbers.formatDecimal(ratingSummary.promedio, 1, 1) + '/5'}"></strong>
+· <span th:text="${ratingSummary.cantidad}"></span> calificaciones</p>
+        </div>
+      </section>
+
+      <!-- Listado de conductores para revisión. -->
+      <section th:if="${page == 'operator'}" class="operator-list">
+        <header class="list-header">
+          <div>
+            <h1>Conductores</h1>
+            <p class="hint" th:text="${list.toReview == 0 ? 'No hay perfiles esperando revisión.' : (list.toReview == 1 ? '1 perfil espera tu revisión.' : list.toReview + ' perfiles esperan tu revisión.')}"></p>
+          </div>
+        </header>
+        <nav class="filter-chips" aria-label="Filtrar conductores por estado">
+          <a th:each="f : ${list.filters}" th:href="@{/ui/operator/drivers(estado=${f.key})}" class="chip" th:classappend="${f.active} ? 'is-active'" th:attr="aria-current=${f.active ? 'true' : null}"><span th:text="${f.label}"></span> <b th:text="${f.count}"></b></a>
+        </nav>
+        <div class="panel list-panel">
+          <p th:if="${#lists.isEmpty(list.rows)}" class="empty-list" th:text="${list.emptyMessage()}"></p>
+          <div class="table-wrap" th:unless="${#lists.isEmpty(list.rows)}">
+            <table class="driver-table">
+              <thead>
+                <tr>
+                  <th scope="col">Conductor</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col"><span class="sr-only">Acción</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr th:each="d : ${list.rows}" th:classappend="${d.needsReview} ? 'needs-review'">
+                  <td><a class="driver-name" th:href="@{/ui/operator/drivers/{id}(id=${d.id})}" th:text="${d.name}"></a><small class="driver-reason" th:if="${d.reason != ''}" th:text="${d.reason}"></small></td>
+                  <td><span class="status-pill" th:attr="data-status=${d.status}" th:text="${d.statusLabel}"></span></td>
+                  <td class="row-action"><a th:href="@{/ui/operator/drivers/{id}(id=${d.id})}" class="button" th:classappend="${d.needsReview} ? '' : 'secondary'" th:text="${d.needsReview ? 'Revisar documentos' : 'Ver perfil'}"></a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Revisión de documentos y decisiones administrativas. -->
+      <section th:if="${page == 'operator-detail'}">
+        <div class="panel review-summary">
+          <div class="heading-row">
+            <div>
+              <a class="back-link" href="/ui/operator/drivers">← Volver a conductores</a>
+              <h2 th:text="${driver.displayName}">Conductor</h2>
+              <p class="hint">Revisión administrativa de perfil y documentación.</p>
+            </div>
+            <span class="status-pill" th:attr="data-status=${driver.qualificationStatus}" th:text="${driverStatusLabel}">Pendiente</span>
+          </div>
+        </div>
+        <div class="panel doc-panel">
+          <div class="panel-heading">
+            <h2>Documentación del conductor</h2>
+            <p class="hint">Licencia de conducir asociada al perfil.</p>
+          </div>
+          <p th:if="${#lists.isEmpty(review.driverDocuments)}" class="notice">El conductor todavía no registró una licencia.</p>
+          <th:block th:each="d : ${review.driverDocuments}">
+            <article th:replace="~{workspace :: reviewCard(${d})}"></article>
+          </th:block>
+        </div>
+        <div class="panel doc-panel">
+          <div class="panel-heading">
+            <h2>Documentación de vehículos</h2>
+            <p class="hint">Cada vehículo agrupa su seguro y su documentación.</p>
+          </div>
+          <p th:if="${#lists.isEmpty(review.vehicleGroups)}" class="notice">El conductor todavía no registró vehículos.</p>
+          <section th:each="group : ${review.vehicleGroups}" class="vehicle-group">
+            <header class="vehicle-group-header">
+              <div>
+                <h3 th:text="${group.title}">Honda Wave 110S</h3>
+                <p class="hint" th:text="${group.metaLine}">A123BCD · Moto · 2023</p>
+              </div>
+              <span class="status-pill" th:attr="data-status=${group.qualificationStatus}" th:text="${group.qualificationStatusLabel}">Pendiente</span>
+            </header>
+            <p th:if="${#lists.isEmpty(group.documents)}" class="hint">Este vehículo no tiene documentación vigente para revisar.</p>
+            <p th:if="${group.missingDocumentsNotice != null}" class="notice" th:text="${group.missingDocumentsNotice}"></p>
+            <p th:if="${group.qualificationStatus != 'APPROVED'}" class="hint">Aprobar el seguro y la cédula no aprueba el vehículo: después elegí este vehículo en «Decisión administrativa».</p>
+            <th:block th:each="d : ${group.documents}">
+              <article th:replace="~{workspace :: reviewCard(${d})}"></article>
+            </th:block>
+          </section>
+        </div>
+        <div th:replace="~{workspace :: operatorDocumentHistory}"></div>
+        <div class="panel doc-decision">
+          <h2>Decisión administrativa</h2>
+          <p class="hint">Esta decisión corresponde al conductor o al vehículo completo y es independiente de la revisión individual de cada documento.</p>
+          <form method="post" th:action="@{/ui/operator/drivers/{id}/qualification(id=${driver.id})}" class="form-grid">
+            <input type="hidden" name="version" th:value="${driver.version}">
+            <input type="hidden" name="idempotencyKey" th:value="${idempotencyKey}">
+            <label>Objeto<select name="vehicleId"><option value="">Conductor</option><option th:each="v : ${vehicles}" th:value="${v.id}" th:text="${v.plate + ' · ' + v.qualificationStatus}"></option></select></label>
+            <label>Decisión<select name="status"><option value="APPROVED">Aprobar</option><option value="OBSERVED">Observar</option><option value="REJECTED">Rechazar</option><option value="SUSPENDED">Suspender</option></select></label>
+            <label>Motivo<input name="reason" required maxlength="500" placeholder="Ej. Documentación vigente y legible"></label>
+            <button>Guardar decisión</button>
+          </form>
+          <h3>Historial de decisiones</h3>
+          <p th:if="${#lists.isEmpty(decisions)}">Sin decisiones administrativas.</p>
+          <article th:each="q : ${decisions}">
+            <p th:text="${q.vehicleId == null ? 'Conductor' : 'Vehículo ' + q.vehicleId}"></p>
+            <strong th:text="${q.previousStatus + ' → ' + q.newStatus}"></strong>
+            <p th:text="${q.reason}"></p>
+            <small th:text="${q.occurredAt + ' · ' + q.actorSubject}"></small>
+          </article>
+        </div>
+      </section>
+
+      <!-- Formulario e historial de valoraciones. -->
+      <section th:if="${page == 'ratings'}">
+        <div class="panel">
+          <h2>Valorar un cliente</h2>
+          <p>Ingresá el identificador de un viaje completado. Se verificará que esté asignado a vos antes de registrar tu valoración.</p>
+          <p th:if="${defense}" class="notice">Viajes de prueba locales para el conductor de esta sesión, sin conexión con M6.</p>
+          <form method="post" th:action="@{/ui/customer-ratings}" class="form-grid">
+            <input type="hidden" name="idempotencyKey" th:value="${idempotencyKey}">
+            <label>Viaje<select th:if="${defense}" name="tripId"><option th:value="${'demo-completado-1-' + driver.id}">Viaje de prueba 1 · completado</option><option th:value="${'demo-completado-2-' + driver.id}">Viaje de prueba 2 · completado</option><option th:value="${'demo-completado-3-' + driver.id}">Viaje de prueba 3 · completado</option><option th:value="${'demo-pendiente-1-' + driver.id}">Viaje de prueba · sin completar</option></select><input th:unless="${defense}" name="tripId" required maxlength="128" placeholder="Ej. VIAJE-2026-001"></label>
+            <label>Puntuación<select name="score"><option value="5">5 · Excelente</option><option value="4">4 · Muy bueno</option><option value="3">3 · Bueno</option><option value="2">2 · Regular</option><option value="1">1 · Malo</option></select></label>
+            <label>Comentario<textarea name="comment" maxlength="500" placeholder="Ej. El viaje fue puntual y cordial"></textarea></label>
+            <button>Registrar valoración</button>
+          </form>
+        </div>
+        <div class="panel">
+          <h2>Mis valoraciones</h2>
+          <p th:if="${#lists.isEmpty(ratings)}">Todavía no registraste valoraciones.</p>
+          <article th:each="r : ${ratings}">
+            <h3 th:text="${r.score + '/5 · Viaje ' + r.tripId}"></h3>
+            <p th:text="${r.comment}"></p>
+            <small th:text="${r.createdAt}"></small>
+          </article>
+        </div>
+      </section>
+
+      <!-- Enlaces de ayuda ante un error. -->
+      <section th:if="${page == 'error'}" class="panel"><a href="/ui/register">Crear mi perfil</a> · <a href="/ui">Volver al inicio</a></section>
+    </main>
+
+    <!-- Fragmentos reutilizables para mostrar y revisar documentos. -->
+    <th:block th:if="${false}">
+      <div th:fragment="documentHistory" class="panel">
+        <h2>Historial de documentos</h2>
+        <p th:if="${#lists.isEmpty(documents)}">No hay documentos registrados.</p>
+        <div class="table-wrap" th:unless="${#lists.isEmpty(documents)}">
+          <table>
+            <thead>
+              <tr>
+                <th>Tipo</th>
+                <th>Revisión</th>
+                <th>Estado</th>
+                <th>Vencimiento (exclusivo)</th>
+                <th>Actual</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr th:each="d : ${documents}">
+                <td th:text="${d.documentType}"></td>
+                <td th:text="${d.revision}"></td>
+                <td th:text="${d.status}"></td>
+                <td th:text="${d.validUntil}"></td>
+                <td th:text="${d.current ? 'Sí' : 'No'}"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <article th:fragment="reviewCard(d)" class="doc-card">
+        <div class="doc-card-head">
+          <div>
+            <h3 th:text="${d.typeLabel}">Seguro</h3>
+            <p class="doc-context" th:if="${d.vehicleContext != null}" th:text="${d.vehicleContext}">Honda Wave 110S · A123BCD</p>
+          </div>
+          <div class="doc-status">
+            <span class="doc-status-label">Estado actual</span>
+            <span class="status-pill" th:attr="data-status=${d.status}" th:text="${d.statusLabel}">Observado</span>
+          </div>
+        </div>
+        <dl class="doc-meta">
+          <div>
+            <dt>Revisión</dt>
+            <dd th:text="${d.revision}">1</dd>
+          </div>
+          <div>
+            <dt>Vence</dt>
+            <dd th:text="${d.validUntil}">10/04/2027</dd>
+          </div>
+          <div>
+            <dt>Revisión actual</dt>
+            <dd th:text="${d.current ? 'Sí' : 'No'}">Sí</dd>
+          </div>
+        </dl>
+        <p class="doc-reason" th:if="${d.rejectionReason != null}"><strong>Último motivo:</strong> <span th:text="${d.rejectionReason}"></span><small th:if="${d.reviewedAt != null}"><span th:text="${d.reviewedAt}"></span><span th:if="${d.reviewedBy != null}" th:text="${' · ' + d.reviewedBy}"></span></small></p>
+        <form method="post" th:action="@{/ui/operator/drivers/{id}/documents/{doc}/review(id=${driver.id},doc=${d.id})}" class="doc-form" data-document-review-form>
+          <input type="hidden" name="version" th:value="${driver.version}">
+          <label>Decisión<select name="decision" data-document-review-decision><option value="APPROVED">Aprobar</option><option value="OBSERVED">Observar</option><option value="REJECTED">Rechazar</option></select></label>
+          <label data-document-review-reason-container hidden><span data-document-review-reason-label>Motivo de la decisión *</span><input name="reason" maxlength="500" data-document-review-reason placeholder="Explicá el motivo de la revisión"><small class="hint" data-document-review-reason-hint>Obligatorio para observar o rechazar un documento.</small></label>
+          <div class="doc-actions">
+            <button type="submit">Guardar revisión</button>
+          </div>
+        </form>
+      </article>
+      <div th:fragment="operatorDocumentHistory" class="panel">
+        <h2>Historial de documentos</h2>
+        <p class="hint">Incluye revisiones anteriores. La revisión actual es la única que se puede volver a revisar.</p>
+        <p th:if="${#lists.isEmpty(review.history)}">No hay documentos registrados.</p>
+        <div class="table-wrap" th:unless="${#lists.isEmpty(review.history)}">
+          <table>
+            <thead>
+              <tr>
+                <th>Documento</th>
+                <th>Corresponde a</th>
+                <th>Revisión</th>
+                <th>Estado</th>
+                <th>Vencimiento</th>
+                <th>Actual</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr th:each="h : ${review.history}">
+                <td th:text="${h.typeLabel}"></td>
+                <td th:text="${h.ownerLabel}"></td>
+                <td th:text="${h.revision}"></td>
+                <td><span class="status-pill" th:attr="data-status=${h.status}" th:text="${h.statusLabel}"></span></td>
+                <td th:text="${h.validUntil}"></td>
+                <td th:text="${h.current ? 'Sí' : 'No'}"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </th:block>
+    <script th:if="${page == 'trip'}" defer src="/js/driver-trip.js"></script>
+  </body>
+</html>

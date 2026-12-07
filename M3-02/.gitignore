@@ -1,0 +1,80 @@
+# Documentación y consignas locales del alumno
+tpi_hu_arquitectura/
+docs
+docs/docs_astra
+.superpowers
+.archify
+skills-lock.json
+
+# Artefactos de compilación Maven
+target/
+.vscode/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Variables de entorno y secretos
+.env
+.env.local
+.env.defensa
+.env.observability.local
+.env.grafana.local
+*.env
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.built-jar-stamps
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+*.code-workspace
+
+### Logs & Temp ###
+*.log
+*.tmp
+*.bak
+*~
+*.swp
+
+### OS files ###
+.DS_Store
+Thumbs.db
+
+# Local persistent demo data
+/data/
+/.local/
+
+# Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+**/*.tfstate
+**/*.tfstate.*
+**/crash.log
+**/crash.*.log
+**/*.tfvars
+!**/*.tfvars.example
+**/override.tf
+**/override.tf.json
+infra/terraform/.generated/

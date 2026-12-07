@@ -1,0 +1,57 @@
+openapi: 3.0.3
+info:
+  title: M5 — Confirmación de la aceptación del conductor (vista de M3 como consumidor)
+  version: 0.3.0
+  description: >-
+    Operación de M5 Grupo 04 que consume M3 Grupo 02, según su contrato 1.5.3 (copia en contracts/reference/m5-1.5.3.yml).
+    Cuando el conductor ACEPTA una solicitud (POST /api/v1/solicitudes/{id} de M3), M3 confirma con M5 en
+    POST /api/v1/ofertas/{oferta_id}/responder con un límite de 2 s (contrato M3 2.0.0); con el OK pasa al conductor a
+    OCUPADO. El RECHAZO no se envía: el contrato M3 2.0.0 dice que se guarda sin consultar a M5 y M5 confirmó el 29/11/2026
+    que le alcanza con el vencimiento de la oferta para liberar al conductor en M4.
+    M5 entrega las ofertas a M3 en POST /api/v1/solicitudes/ofertas/lotes (ruta acordada el 29/11/2026, ver
+    contracts/openapi.yaml). Implementación en M3: ExternalModulesClient.confirmAcceptance.
+  x-fuente-proveedor:
+    repositorio: https://github.com/FRRe-DS/2026-04-TPI
+    archivo: openapi-m5 1.5.3 (recibido el 29/11/2026)
+    version: 1.5.3
+  x-respuestas-confirmadas-por-m5:
+    - Rechazo sin aviso (alcanza con el vencimiento).
+    - Tipo de servicio siempre PASAJEROS.
+    - Lote con un conductor no disponible: 200 omitiendo esa oferta.
+    - Confirmación con token de servicio y 2 s; sólo 200, 409 y 410 con significado propio.
+  x-acuerdos-pendientes:
+    - Cómo se informa a M3 el viaje_id que M5 obtiene al crear el viaje en M6 (hoy M3 reconoce el solicitud_id).
+servers:
+  - url: http://localhost:5005
+    description: M5 Grupo 04 (desarrollo local); se configura con M5_BASE_URL.
+paths:
+  /api/v1/ofertas/{oferta_id}/responder:
+    post:
+      operationId: responderOferta
+      summary: Registrar la respuesta del conductor recibida de M3 (sólo aceptación)
+      parameters:
+        - {name: oferta_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [solicitud_id, oferta_id, conductor_id, respuesta]
+              properties:
+                solicitud_id: {type: string, format: uuid, description: solicitud_id del lote que recibió M3.}
+                oferta_id: {type: string, format: uuid}
+                conductor_id: {type: string, format: uuid}
+                respuesta: {type: string, enum: [aceptado], description: M3 sólo envía aceptaciones.}
+      responses:
+        '200': {description: 'Aceptación confirmada ({"repetida": false|true}). M3 pasa al conductor a OCUPADO.'}
+        '404': {description: Oferta inexistente. M3 responde 409 TRANSICION_INVALIDA y la oferta sigue PENDIENTE.}
+        '409': {description: Solicitud no disponible (ya asignada). M3 responde 409 TRANSICION_INVALIDA.}
+        '410': {description: Oferta no vigente. M3 responde 409 TRANSICION_INVALIDA.}
+        default: {description: 'Otro error, falla de red o más de 2 s: M3 responde 502 M5_NO_DISPONIBLE y la oferta sigue PENDIENTE.'}
+      security:
+        - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT, description: 'Token de servicio de M3 (rol SERVICIO, scope M5_TOKEN_SCOPE).'}

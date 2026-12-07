@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "m3-preview",
+      "runtimeExecutable": "./mvnw",
+      "runtimeArgs": ["-q", "spring-boot:run", "-Dspring-boot.run.profiles=test", "-Dspring-boot.run.arguments=--server.port=3013"],
+      "port": 3013
+    }
+  ]
+}

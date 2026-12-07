@@ -1,0 +1,46 @@
+# Overlay híbrido: envía telemetría a la stack local (Prometheus + Tempo)
+# y simultáneamente a Grafana Cloud (Mimir/Tempo vía OTLP HTTP).
+# Requiere GRAFANA_OTLP_ENDPOINT, GRAFANA_OTLP_AUTH y OTEL_DEPLOYMENT_ENV.
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:9464
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  otlphttp/grafana:
+    # OTLP HTTP/protobuf. El endpoint BASE agrega /v1/metrics y /v1/traces.
+    endpoint: ${env:GRAFANA_OTLP_ENDPOINT}
+    headers:
+      Authorization: ${env:GRAFANA_OTLP_AUTH}
+    compression: gzip
+    timeout: 15s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      queue_size: 1000
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo, otlphttp/grafana]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus, otlphttp/grafana]
+    metrics/business:
+      receivers: [sqlquery/drivers]
+      processors: [memory_limiter, resource/business, batch]
+      exporters: [prometheus, otlphttp/grafana]

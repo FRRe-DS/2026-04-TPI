@@ -1,0 +1,208 @@
+server:
+  port: ${SERVER_PORT:3003}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
+
+spring:
+  application:
+    name: m3-drivers-vehicles
+  # RabbitMQ de los eventos de M6. Sólo se conecta con M6_EVENTS_ENABLED=true. La URL lleva usuario y contraseña: no loguearla.
+  rabbitmq:
+    addresses: ${RABBITMQ_URL:amqp://guest:guest@localhost:5672}
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/m3_db}
+    username: ${SPRING_DATASOURCE_USERNAME:m3_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:m3_password}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+  thymeleaf:
+    cache: false
+    prefix: classpath:/templates/
+    suffix: .html
+    mode: HTML
+    encoding: UTF-8
+
+  security:
+    oauth2:
+      client:
+        registration:
+          keycloak:
+            client-id: ${OIDC_WEB_CLIENT_ID:m3-web-client}
+            client-secret: ${OIDC_WEB_CLIENT_SECRET:}
+            # El realm compartido sólo garantiza OpenID; M3 identifica al usuario con `sub`.
+            scope: openid
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+        provider:
+          keycloak:
+            authorization-uri: ${OIDC_AUTH_URI:http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/auth}
+            token-uri: ${OIDC_TOKEN_URI:http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/token}
+            jwk-set-uri: ${OIDC_JWKS_URI:http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/certs}
+            user-info-uri: ${OIDC_USERINFO_URI:http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/userinfo}
+            # `sub` es el único claim de identidad obligatorio de OpenID Connect.
+            # M1 lo entrega aun cuando no habilita los scopes opcionales profile/email.
+            user-name-attribute: sub
+
+# Parámetros para desarrollo y pruebas locales
+app:
+  demo-access:
+    # Sólo se habilita en una ejecución local explícita; nunca viene activo por defecto.
+    enabled: ${DEMO_ACCESS_ENABLED:false}
+    subject: ${DEMO_ACCESS_SUBJECT:}
+    roles: ${DEMO_ACCESS_ROLES:ROLE_DRIVER}
+  security:
+    mock-subject: ${APP_SECURITY_MOCK_SUBJECT:}
+    # Uno o varios issuers separados por coma; el "iss" del token debe coincidir con alguno.
+    issuer: ${OIDC_ISSUER:}
+    jwks-uri: ${OIDC_JWKS_URI:}
+    end-session-uri: ${OIDC_END_SESSION_URI:http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/logout}
+    # Empty by default: ds-2026-realm service tokens carry no "aud". Set OIDC_AUDIENCE to enforce one.
+    audience: ${OIDC_AUDIENCE:}
+  # Module portal on the landing page: browser links and health URLs that M3 checks (inside Docker they differ).
+  modules:
+    m1-console-url: ${M1_CONSOLE_URL:http://localhost:8080/admin/}
+    m1-health-url: ${M1_HEALTH_URL:${OIDC_JWKS_URI:}}
+    m4-front-url: ${M4_FRONT_URL:http://localhost:8040/}
+    # The M4 button opens its front, so its status checks the front (nginx forwards /health/ready to the M4 API).
+    m4-health-url: ${M4_HEALTH_URL:http://localhost:8040/health/ready}
+    check-timeout-ms: ${MODULES_CHECK_TIMEOUT_MS:800}
+
+# Actuator y Monitoreo
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  health:
+    rabbit:
+      # Apagado, el chequeo de salud no mira RabbitMQ (si no, Azure vería a M3 caído sin broker).
+      enabled: ${M6_EVENTS_ENABLED:false}
+
+# Configuración de Springdoc OpenAPI
+springdoc:
+  swagger-ui:
+    path: /swagger-ui/index.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+  api-docs:
+    path: /v3/api-docs
+
+m3:
+  # Sólo para compatibilidad con 2.0.0; la propuesta 3.0.1 responde ofertas directamente en M5.
+  legacy-offers-enabled: ${M3_LEGACY_OFFERS_ENABLED:false}
+  integration:
+    m4-base-url: ${M4_BASE_URL:http://localhost:4004}
+    m5-base-url: ${M5_BASE_URL:http://localhost:5005}
+    m6-base-url: ${M6_BASE_URL:http://localhost:6006}
+    token-uri: ${OIDC_TECH_TOKEN_URI:}
+    client-id: ${OIDC_TECH_CLIENT_ID:}
+    client-secret: ${OIDC_TECH_CLIENT_SECRET:}
+    # Scope OAuth del token técnico para M4. Vacío: no se envía y M1 aplica los scopes por defecto del cliente.
+    # M4 Grupo 03 autoriza por rol (conductores-be del cliente grupo-02), no por scope.
+    m4-token-scope: ${M4_TOKEN_SCOPE:}
+    # M5 Grupo 04 exige este scope en el token de M3 para aceptar la respuesta del conductor.
+    m5-token-scope: ${M5_TOKEN_SCOPE:m5:offers:respond}
+    # Contrato M3 2.0.0: si M5 no confirma la aceptación en este tiempo, M3 responde 502 M5_NO_DISPONIBLE.
+    m5-response-timeout-ms: ${M5_RESPONSE_TIMEOUT_MS:2000}
+    # M6 (grupos 05 y 12) autoriza por rol de servicio (SYSTEM/SERVICIO), no por scope.
+    m6-token-scope: ${M6_TOKEN_SCOPE:}
+    # Consulta periódica de viajes activos en M6 para detectar fin o cancelación.
+    # Plan B apagado: el contrato M3 2.0.0 dice que M3 no consulta a M6 (el conductor se libera con PATCH /estado).
+    m6-sync-enabled: ${M6_SYNC_ENABLED:false}
+    m6-sync-ms: ${M6_SYNC_MS:10000}
+    # Eventos de M6 (contrato M6 3.0.0) por RabbitMQ: TripCreated, TripCompleted y TripCancelled.
+    # Con el fin o la cancelación del viaje actual, el conductor pasa de OCUPADO a CONECTADO.
+    m6-events-enabled: ${M6_EVENTS_ENABLED:false}
+    m6-events:
+      exchange: ${M6_EVENTS_EXCHANGE:m6.events}
+      queue: ${M6_EVENTS_QUEUE:m3.trips}
+      routing-keys: ${M6_EVENTS_ROUTING_KEYS:trip.created,trip.completed,trip.cancelled}
+    worker-enabled: ${M4_WORKER_ENABLED:true}
+  security:
+    # Roles o scopes que cuentan como el rol "servicio" del contrato M3 2.0.0 para leer
+    # /api/v1/conductores/{id}/estado, /ubicacion y /vehiculos/{id}. Coma como separador.
+    service-read-roles: ${M3_SERVICE_READ_ROLES:SERVICIO,SCOPE_m3:drivers:read,ubicacion-be,solicitud-be,viajes-be}
+    # Roles con los que M5 puede entregar ofertas en POST /api/v1/integration/m5/offers (además de SCOPE_m5:offers:write).
+    m5-offer-roles: ${M3_M5_OFFER_ROLES:SERVICIO,solicitud-be}
+
+location-simulator:
+  enabled: ${LOCATION_SIMULATOR_ENABLED:true}
+  interval-ms: ${LOCATION_SIMULATOR_INTERVAL_MS:5000}
+  max-step-meters: ${LOCATION_SIMULATOR_MAX_STEP_METERS:35}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://postgres:5432/m3_db}
+    username: ${SPRING_DATASOURCE_USERNAME:m3_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:m3_password}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+---
+spring:
+  config:
+    activate:
+      on-profile: production
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: false
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+  thymeleaf:
+    cache: true
+
+server:
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        secure: ${SESSION_COOKIE_SECURE:true}

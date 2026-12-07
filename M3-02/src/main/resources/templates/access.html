@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ingresar · M3 Conductores</title>
+  <link rel="stylesheet" th:href="@{/css/workspace.css}">
+</head>
+<body class="access-body">
+  <main class="entry-page" aria-labelledby="entry-title">
+    <header class="entry-brand">
+      <span class="entry-mark" aria-hidden="true">M3</span>
+      <h1 id="entry-title">Conductores y vehículos</h1>
+    </header>
+
+    <ul class="entry-list" aria-label="Módulos para ingresar">
+      <li th:each="m : ${modules}">
+        <a th:if="${m.entry != null}" class="entry-row" th:href="${m.entry.url}"
+           th:target="${m.entry.external} ? '_blank'" th:rel="${m.entry.external} ? 'noopener'">
+          <span class="entry-action">
+            <span th:text="${m.entry.label}">Ingresar M1</span>
+            <span aria-hidden="true" th:text="${m.entry.external} ? '↗' : '→'">→</span>
+          </span>
+          <span class="entry-text" th:text="${m.description}">Descripción</span>
+          <span class="module-status" th:attr="data-status=${m.status}" th:text="${m.statusLabel()}">En línea</span>
+        </a>
+        <div th:if="${m.entry == null}" class="entry-row entry-row-disabled">
+          <span class="entry-action" th:text="'Ingresar ' + ${m.code}">Ingresar M4</span>
+          <span class="entry-text" th:text="${m.description}">Descripción</span>
+          <span class="module-status" th:attr="data-status=${m.status}" th:text="${m.statusLabel()}">Sin configurar</span>
+        </div>
+      </li>
+    </ul>
+
+    <p class="access-alert" th:if="${m1Unavailable}" role="status">M1 no está iniciado en este entorno local. Usá los datos de ejemplo o levantá Keycloak para probar el inicio de sesión real.</p>
+    <div class="access-local" th:if="${demoAccessAvailable}">
+      <strong>Demostración local</strong>
+      <p>Recorré todas las pantallas con datos de ejemplo, sin iniciar sesión en M1.</p>
+      <div class="access-local-actions">
+        <a href="/demo/access">Simular acceso al perfil <span aria-hidden="true">→</span></a>
+        <a href="/demo/operator">Abrir listado de operadores <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <div class="access-local" th:if="${development}">
+      <strong>Entorno local</strong>
+      <p>Para recorrer los datos de ejemplo sin M1 ejecutándose.</p>
+      <a href="/ui/profile">Abrir datos de ejemplo</a>
+    </div>
+  </main>
+</body>
+</html>

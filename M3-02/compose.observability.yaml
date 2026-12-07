@@ -1,0 +1,37 @@
+# Preparar con python observability/setup-local.py. Uso:
+# docker compose --env-file .env.observability.local -f compose.yaml -f compose.observability.yaml up -d --build
+services:
+  m3-app:
+    environment:
+      JAVA_TOOL_OPTIONS: -javaagent:/opt/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: m3-drivers-vehicles
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=utn-frre,service.version=0.2.0,deployment.environment.name=${OTEL_DEPLOYMENT_ENV:-local}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      # El agente captura los logs de Logback y los envía por OTLP con trace_id/span_id.
+      # La consola se mantiene (docker logs) y además muestra trace_id para correlacionar.
+      OTEL_LOGS_EXPORTER: otlp
+      LOGGING_PATTERN_LEVEL: '%5p [trace_id=%X{trace_id} span_id=%X{span_id}]'
+      OTEL_METRIC_EXPORT_INTERVAL: '30000'
+      OTEL_TRACES_SAMPLER: parentbased_always_on
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.140.0
+    command: ['--config=/etc/otelcol-contrib/config.yaml', '--config=/etc/otelcol-contrib/sql.yaml']
+    restart: unless-stopped
+    volumes:
+      - ./observability/collector-local.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./observability/collector-sql.yaml:/etc/otelcol-contrib/sql.yaml:ro
+    environment:
+      OTEL_SQL_PASSWORD: ${OTEL_SQL_PASSWORD:?Ejecutar python observability/setup-local.py y usar --env-file .env.observability.local}
+      OTEL_DEPLOYMENT_ENV: ${OTEL_DEPLOYMENT_ENV:-local}
+    ports:
+      - '127.0.0.1:9464:9464'
+    networks:
+      - m3_network
+    # OTLP sólo se expone en la red interna de Compose.

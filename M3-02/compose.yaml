@@ -1,0 +1,95 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: m1-keycloak-local
+    command: start-dev --import-realm
+    ports:
+      - "8080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ds2025
+      # Issuer estable tanto para el navegador como para las llamadas internas.
+      KC_HOSTNAME: http://localhost:8080
+    volumes:
+      - ./scripts/keycloak:/opt/keycloak/data/import:ro
+    networks:
+      - m3_network
+
+  m3-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: clonuber/m3-drivers-vehicles:0.2.0
+    container_name: m3-app
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    environment:
+      SERVER_PORT: 3003
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/m3_db
+      SPRING_DATASOURCE_USERNAME: m3_user
+      SPRING_DATASOURCE_PASSWORD: m3_password
+      # Lista separada por coma: el mismo realm firma con iss localhost (token pedido desde el host) o keycloak
+      # (token pedido dentro de la red de Docker si Keycloak no fija KC_HOSTNAME).
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/ds-2026-realm,http://keycloak:8080/realms/ds-2026-realm}
+      OIDC_JWKS_URI: ${OIDC_JWKS_URI:-http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/certs}
+      OIDC_AUTH_URI: ${OIDC_AUTH_URI:-http://localhost:8080/realms/ds-2026-realm/protocol/openid-connect/auth}
+      OIDC_TOKEN_URI: ${OIDC_TOKEN_URI:-http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/token}
+      OIDC_USERINFO_URI: ${OIDC_USERINFO_URI:-http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/userinfo}
+      OIDC_TECH_TOKEN_URI: ${OIDC_TECH_TOKEN_URI:-}
+      OIDC_TECH_CLIENT_ID: ${OIDC_TECH_CLIENT_ID:-}
+      OIDC_TECH_CLIENT_SECRET: ${OIDC_TECH_CLIENT_SECRET:-}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      M4_WORKER_ENABLED: ${M4_WORKER_ENABLED:-true}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE-}
+      OIDC_WEB_CLIENT_ID: ${OIDC_WEB_CLIENT_ID:-m3-web-client}
+      OIDC_WEB_CLIENT_SECRET: ${OIDC_WEB_CLIENT_SECRET:-}
+      # El realm local importa un cliente público con PKCE.
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_KEYCLOAK_CLIENT_AUTHENTICATION_METHOD: ${OIDC_WEB_CLIENT_AUTH_METHOD:-none}
+      SPRING_PROFILES_ACTIVE: docker
+      M4_BASE_URL: ${M4_BASE_URL:-http://localhost:4004}
+      M4_TOKEN_SCOPE: ${M4_TOKEN_SCOPE:-}
+      M3_SERVICE_READ_ROLES: ${M3_SERVICE_READ_ROLES:-SERVICIO,SCOPE_m3:drivers:read,ubicacion-be,solicitud-be,viajes-be}
+      M6_BASE_URL: ${M6_BASE_URL:-http://localhost:6006}
+      M5_BASE_URL: ${M5_BASE_URL:-http://localhost:5005}
+      M5_TOKEN_SCOPE: ${M5_TOKEN_SCOPE:-m5:offers:respond}
+      M5_RESPONSE_TIMEOUT_MS: ${M5_RESPONSE_TIMEOUT_MS:-2000}
+      M3_M5_OFFER_ROLES: ${M3_M5_OFFER_ROLES:-SERVICIO,solicitud-be}
+      M6_TOKEN_SCOPE: ${M6_TOKEN_SCOPE:-}
+      M6_SYNC_ENABLED: ${M6_SYNC_ENABLED:-false}
+    depends_on:
+      keycloak:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    networks:
+      - m3_network
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: m3_postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: m3_db
+      POSTGRES_USER: m3_user
+      POSTGRES_PASSWORD: m3_password
+    volumes:
+      - m3_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U m3_user -d m3_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - m3_network
+
+volumes:
+  m3_postgres_data:
+    name: m3_postgres_data
+
+networks:
+  m3_network:
+    name: m3_network

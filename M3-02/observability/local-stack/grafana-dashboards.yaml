@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: M3 Grupo 02 Dashboards
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: false
+    editable: true
+    updateIntervalSeconds: 15
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

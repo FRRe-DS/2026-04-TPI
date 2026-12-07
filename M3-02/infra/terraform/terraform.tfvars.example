@@ -1,0 +1,32 @@
+# Copiá este archivo a `terraform.tfvars` (está ignorado por git) y completá tus valores.
+
+project_name = "m3drivers"
+environment  = "prod"
+location     = "brazilsouth"
+# Opcional: si `location` no tiene cupo para PostgreSQL B_Standard_B1ms, elegí otra región permitida:
+# postgres_location = "canadacentral"
+
+postgres_admin_username = "m3admin"
+postgres_admin_password = "REEMPLAZAR_CON_PASSWORD_SEGURA_123!"
+postgres_sku_name       = "B_Standard_B1ms"
+
+keycloak_admin_username = "admin"
+keycloak_admin_password = "REEMPLAZAR_CON_PASSWORD_KEYCLOAK_123!"
+
+m3_image_name = "m3-drivers-vehicles"
+m3_image_tag  = "latest"
+
+# URLs de módulos externos (actualizar cuando M4/M5/M6 estén desplegados)
+m4_base_url                = "http://localhost:4004"
+m5_base_url                = "http://localhost:5005"
+m6_base_url                = "http://localhost:6006"
+m4_worker_enabled          = true
+location_simulator_enabled = false
+
+# Observabilidad (OpenTelemetry Java Agent -> Grafana Cloud directo, sin Collector aparte)
+# Requiere que la imagen desplegada en ACR provenga de `main` (incluye /opt/otel/opentelemetry-javaagent.jar).
+otel_enabled                = false
+otel_service_name           = "m3-drivers-vehicles"
+otel_exporter_otlp_endpoint = "https://otlp-gateway-prod-sa-east-1.grafana.net/otlp"
+# Formato URL-encoded requerido por OTLP: Authorization=Basic%20<base64(instance-id:token)>
+otel_exporter_otlp_headers  = ""

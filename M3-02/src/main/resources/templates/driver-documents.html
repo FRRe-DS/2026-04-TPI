@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="es" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Licencia de conducir · M3</title>
+  <link rel="stylesheet" th:href="@{/css/workspace.css}">
+</head>
+<body>
+  <!-- Thymeleaf incorpora la navegación compartida del espacio de trabajo. -->
+  <nav th:replace="~{workspace :: navigation}"></nav>
+
+  <main class="workspace-main">
+    <header>
+      <h1>Licencia de conducir</h1>
+    </header>
+    <p th:text="'Conductor: ' + ${driver.displayName}"></p>
+    <p class="text-muted">Registrá los datos de la licencia. Cada renovación queda en el historial y comienza pendiente de revisión.</p>
+
+    <!-- Se muestra después de registrar una licencia correctamente. -->
+    <div th:if="${success}" class="notice success" role="status" th:text="${success}"></div>
+
+    <!-- Envía los datos de la licencia para el conductor actual. cuando el usuario toque registrar licencia mandame un post -->
+    <form th:action="@{/ui/drivers/{id}/documents(id=${driver.id})}" th:object="${form}" method="post" class="panel" data-document-form>
+      <!-- La versión permite detectar cambios simultáneos en el conductor. -->
+      <input type="hidden" th:field="*{expectedVersion}">
+
+      <!-- Errores que corresponden al formulario completo. -->
+      <div th:if="${#fields.hasGlobalErrors()}" class="notice error" role="alert">
+        <p class="mb-0" th:each="error : ${#fields.globalErrors()}" th:text="${error}"></p>
+      </div>
+
+      <!-- Cada campo muestra su propio error de validación, si existe. -->
+      <div class="mb-3">
+        <label for="documentNumber" class="form-label">Número de licencia</label>
+        <input id="documentNumber" th:field="*{documentNumber}" class="form-control" minlength="3" maxlength="80" placeholder="Ej. B.1 12345678" data-document-number required>
+        <small class="hint">Entre 3 y 80 caracteres; incluí al menos un número. Se permiten letras, espacios, puntos, guiones y barras.</small>
+        <div class="text-danger" th:errors="*{documentNumber}"></div>
+      </div>
+
+      <div class="form-grid">
+        <div class="col-md-6 mb-3">
+          <label for="issuedAt" class="form-label">Fecha de emisión</label>
+          <input id="issuedAt" th:field="*{issuedAt}" type="date" class="form-control" th:attr="max=${today}" data-document-issued required>
+          <div class="text-danger" th:errors="*{issuedAt}"></div>
+        </div>
+        <div class="col-md-6 mb-3">
+          <label for="validUntil" class="form-label">Fecha de vencimiento</label>
+          <input id="validUntil" th:field="*{validUntil}" type="date" class="form-control" data-document-expiry required>
+          <small class="hint">Debe ser posterior a la emisión. Un documento vencido puede registrarse para su revisión.</small>
+          <div class="text-danger" th:errors="*{validUntil}"></div>
+        </div>
+      </div>
+
+      <fieldset class="mb-3">
+        <legend class="fs-6">Servicios habilitados por la licencia</legend>
+        <label class="check"><input type="checkbox" th:field="*{serviceTypes}" value="AUTO"> Auto</label>
+        <label class="check"><input type="checkbox" th:field="*{serviceTypes}" value="MOTO"> Moto</label>
+        <div class="text-danger" th:errors="*{serviceTypes}"></div>
+      </fieldset>
+
+      <button class="btn btn-primary" type="submit">Registrar licencia</button>
+    </form>
+
+    <!-- Muestra un mensaje si no hay licencias o una fila por cada registro. -->
+    <h2 class="h5">Historial</h2>
+    <p th:if="${#lists.isEmpty(history)}">Todavía no hay licencias registradas.</p>
+    <div class="panel table-wrap" th:unless="${#lists.isEmpty(history)}">
+      <table class="table table-striped">
+        <thead>
+          <tr>
+            <th>Revisión</th>
+            <th>Emisión</th>
+            <th>Válida hasta (exclusivo)</th>
+            <th>Servicios</th>
+            <th>Estado</th>
+            <th>Actual</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr th:each="item : ${history}">
+            <td th:text="${item.revision}"></td>
+            <td th:text="${item.issuedAt}"></td>
+            <td th:text="${item.validUntil}"></td>
+            <td th:text="${item.services}"></td>
+            <td th:text="${item.status}"></td>
+            <td th:text="${item.current} ? 'Sí' : 'No'"></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

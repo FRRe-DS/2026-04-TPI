@@ -1,0 +1,116 @@
+# Stack híbrida: observabilidad local (Prometheus + Tempo + Grafana OSS)
+# y exportación simultánea a Grafana Cloud. Sin Azure.
+#
+# Uso:
+#   docker compose --env-file .env.observability.local --env-file .env.grafana.local \
+#     -f compose.yaml -f compose.observability.yaml -f compose.grafana-hybrid.yaml up -d --build
+#
+# Requiere en .env.grafana.local:
+#   GRAFANA_OTLP_ENDPOINT=https://otlp-gateway-prod-sa-east-1.grafana.net/otlp
+#   GRAFANA_OTLP_AUTH="Basic <base64(instance-id:token)>"
+#   OTEL_DEPLOYMENT_ENV=local-benja
+services:
+  m3-app:
+    cpus: ${M3_CPUS:-2.0}
+    mem_limit: ${M3_MEM_LIMIT:-2g}
+    environment:
+      OTEL_METRIC_EXPORT_INTERVAL: ${OTEL_METRIC_EXPORT_INTERVAL:-10000}
+      M4_WORKER_ENABLED: ${M4_WORKER_ENABLED:-false}
+      LOCATION_SIMULATOR_ENABLED: ${LOCATION_SIMULATOR_ENABLED:-false}
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=utn-frre,service.version=0.2.0,deployment.environment.name=${OTEL_DEPLOYMENT_ENV:-local-benja}
+
+  otel-collector:
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+      - --config=/etc/otelcol-contrib/sql.yaml
+      - --config=/etc/otelcol-contrib/hybrid.yaml
+    environment:
+      GRAFANA_OTLP_ENDPOINT: ${GRAFANA_OTLP_ENDPOINT:?Configurar endpoint OTLP del stack}
+      GRAFANA_OTLP_AUTH: ${GRAFANA_OTLP_AUTH:?Configurar Basic auth OTLP del stack}
+      OTEL_DEPLOYMENT_ENV: ${OTEL_DEPLOYMENT_ENV:-local-benja}
+    volumes:
+      - ./observability/collector-hybrid.yaml:/etc/otelcol-contrib/hybrid.yaml:ro
+    depends_on:
+      tempo:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: m3_prometheus_local
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/local-stack/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - m3_prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      otel-collector:
+        condition: service_started
+    networks:
+      - m3_network
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: m3_tempo_local
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./observability/local-stack/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - m3_tempo_data:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+    networks:
+      - m3_network
+
+  grafana-image-renderer:
+    image: grafana/grafana-image-renderer:3.11.6
+    container_name: m3_grafana_image_renderer
+    environment:
+      ENABLE_METRICS: "false"
+      HTTP_HOST: 0.0.0.0
+    cpus: 1.0
+    mem_limit: 1g
+    networks:
+      - m3_network
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: m3_grafana_local
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: m3-local-admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/m3-grupo02-observabilidad.json
+      GF_RENDERING_SERVER_URL: http://grafana-image-renderer:8081/render
+      GF_RENDERING_CALLBACK_URL: http://grafana:3000/
+      GF_RENDERING_IMAGE_TIMEOUT: 60
+      GF_RENDERING_AUTH_TOKEN: "-"
+    volumes:
+      - ./observability/local-stack/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./observability/local-stack/grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./observability/local-stack/dashboards:/var/lib/grafana/dashboards:ro
+      - m3_grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+      grafana-image-renderer:
+        condition: service_started
+    networks:
+      - m3_network
+
+volumes:
+  m3_prometheus_data:
+    name: m3_prometheus_data
+  m3_tempo_data:
+    name: m3_tempo_data
+  m3_grafana_data:
+    name: m3_grafana_data

@@ -1,0 +1,1474 @@
+openapi: 3.1.0
+info:
+  title: M6 - Viajes y Ciclo de Vida
+  version: 1.0.0
+  summary: Ciclo de vida del viaje, desde la asignación hasta la finalización o cancelación.
+  description: |
+    Contrato del módulo M6 (Grupos 5 y 12). Cubre RF-6.1 a RF-6.8.
+
+    **Máquina de estados:**
+
+    `PENDING_ARRIVAL → DRIVER_ARRIVED → IN_PROGRESS → COMPLETED`, y `CANCELLED` desde los estados
+    no terminales según el rol.
+
+    **Convenciones comunes**
+    - Autenticación: `Authorization: Bearer <JWT emitido por M1>`. El token trae el id del usuario
+      y su rol (`CLIENT`, `DRIVER`, `OPERATOR`, o `SYSTEM` para llamadas entre módulos).
+    - Errores: siempre `application/problem+json` (RFC 9457) con un `code` estable.
+    - Concurrencia: cada viaje expone su versión como `ETag`. Las acciones aceptan `If-Match`
+      opcional; si la versión no coincide se responde `412`.
+    - Idempotencia: las acciones aceptan `Idempotency-Key`. Repetir la misma clave devuelve la
+      misma respuesta sin volver a aplicar la acción.
+    - Correlación: `X-Correlation-Id` se propaga en logs y eventos; si no viene, M6 genera uno.
+    - GET condicional: `GET /trips/{tripId}` acepta `If-None-Match` y responde `304 Not Modified`
+      sin cuerpo cuando el viaje no cambió, para que el cliente no baje el JSON completo de nuevo.
+    - Fechas en ISO 8601 con zona horaria (UTC).
+    - Una ruta inexistente responde `404` con código `ROUTE_NOT_FOUND`.
+
+    **Eventos de dominio (RNF-03)**
+
+    Los eventos asíncronos que publica M6 están definidos en este mismo archivo: el sobre
+    `EventEnvelope` y los esquemas `TripCreatedEvent`, `DriverArrivedEvent`, `TripStartedEvent`,
+    `TripCompletedEvent` y `TripCancelledEvent`, con su payload campo por campo. Se nombran en
+    pasado, llevan datos suficientes para que el consumidor no vuelva a preguntar y se deduplican
+    por `eventId` (RNF-09).
+
+    **Transporte de eventos (RNF-10)**
+
+    Este contrato fija la **forma del mensaje**, no el transporte. Los nombres de exchange, colas y
+    routing keys se acuerdan en el catálogo común de eventos (RNF-03) con el integrador. Mientras no
+    se defina otra cosa, la convención propuesta es:
+
+    - exchange `m6.events`, tipo `topic`, duradero;
+    - routing key `trip.<evento>`: `trip.created`, `trip.arrived`, `trip.started`, `trip.completed`,
+      `trip.cancelled`;
+    - una cola por consumidor (`m7.trips`, `m8.trips`, ...), enlazada a las routing keys que le
+      interesan; mensajes persistentes y deduplicados por `eventId`.
+
+    **Seguridad (RNF-12)**
+    - El token debe tener vencimiento (`exp`); sin él, o vencido, se responde `401`.
+    - Límite de pedidos por usuario y por minuto (120 para usuarios, 1200 para servicios, configurable).
+      Las respuestas exitosas (`200` y `201`) informan `RateLimit-Limit`, `RateLimit-Remaining` y
+      `RateLimit-Reset`; al superarlo, `429 TOO_MANY_REQUESTS` con `Retry-After`.
+    - Cuerpos de hasta 16 KB (`413 PAYLOAD_TOO_LARGE`).
+    - En entornos publicados la API se expone sólo por HTTPS (lo termina el proxy o balanceador).
+  contact:
+    name: Grupos 5 y 12 - Desarrollo de Software 2026
+  license:
+    name: Uso académico
+    identifier: UNLICENSED
+servers:
+  - url: http://localhost:3000
+    description: Implementación del Grupo 5 (desarrollo local)
+  - url: http://localhost:3006
+    description: Implementación del Grupo 12 (desarrollo local)
+tags:
+  - name: Trips
+    description: Creación y consulta de viajes.
+  - name: Lifecycle
+    description: Transiciones de estado del viaje.
+  - name: Health
+    description: Health checks y diagnóstico (RNF-14).
+security:
+  - bearerAuth: []
+
+paths:
+  /trips:
+    post:
+      tags: [Trips]
+      operationId: createTrip
+      summary: Crear el viaje de una solicitud con conductor asignado
+      description: |
+        La invoca **M5** cuando un conductor quedó asignado a una solicitud (asignación única, RF-5.6).
+        El viaje nace en estado `PENDING_ARRIVAL` y se publica el evento `TripCreated`.
+
+        Es idempotente por `requestId`: si ya existe un viaje para
+        ese `requestId` con los mismos datos se devuelve ese viaje, en su estado actual, con `200` y sin
+        publicar otro evento. Si el `requestId` existe pero con datos distintos se responde `409`
+        (`REQUEST_ID_CONFLICT`). Una solicitud tiene un único viaje: para volver a despachar tras una
+        cancelación, M5 debe usar un `requestId` nuevo.
+
+        **Roles permitidos:** `SYSTEM` (M5).
+      x-allowed-roles: [SYSTEM]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTripRequest'
+      responses:
+        '201':
+          description: Viaje creado.
+          headers:
+            Location:
+              description: URL del viaje creado.
+              schema:
+                type: string
+            ETag:
+              $ref: '#/components/headers/ETag'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '200':
+          description: Ya existía un viaje para ese `requestId` con los mismos datos; se devuelve sin cambios.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      tags: [Trips]
+      operationId: listTrips
+      summary: Historial resumido de viajes
+      description: |
+        Lista paginada de viajes, del más reciente al más antiguo. Es la API que usa **M2** para
+        el historial del cliente (RF-2.4), en lugar de acceder a la base de M6.
+
+        **Roles permitidos y filtros efectivos:**
+        - `CLIENT`: sólo sus viajes (se ignora `clientId` y se usa el del token).
+        - `DRIVER`: sólo sus viajes (se ignora `driverId` y se usa el del token).
+        - `OPERATOR`: todos, con los filtros que indique.
+        - `SYSTEM`: debe indicar `clientId` o `driverId`; sin ninguno de los dos responde
+          `400 VALIDATION` (un servicio no puede listar viajes de todos los clientes).
+      x-allowed-roles: [CLIENT, DRIVER, OPERATOR, SYSTEM]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: clientId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: driverId
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: state
+          in: query
+          description: Filtra por uno o más estados.
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/TripState'
+        - name: from
+          in: query
+          description: Viajes creados a partir de esta fecha (inclusive).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Viajes creados antes de esta fecha (exclusive).
+          schema:
+            type: string
+            format: date-time
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Página de viajes.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripSummaryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/IfNoneMatch'
+    get:
+      tags: [Trips]
+      operationId: getTrip
+      summary: Estado actual y resumen del viaje
+      description: |
+        RF-6.2. **Roles permitidos:** el `CLIENT` y el `DRIVER` del viaje, `OPERATOR` y `SYSTEM`.
+        A un cliente o conductor ajeno se le responde `404` para no revelar que el viaje existe.
+      x-allowed-roles: [CLIENT, DRIVER, OPERATOR, SYSTEM]
+      responses:
+        '200':
+          description: Viaje encontrado.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '304':
+          $ref: '#/components/responses/NotModified'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}/history:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+    get:
+      tags: [Trips]
+      operationId: getTripHistory
+      summary: Historial de transiciones del viaje
+      description: |
+        RF-6.8. Historial **no destructivo**: lista completa de transiciones en orden de `sequence`.
+        **Roles permitidos:** el `CLIENT` y el `DRIVER` del viaje, y `OPERATOR`. `SYSTEM` recibe `403`.
+        A un cliente o conductor ajeno se le responde `404`, igual que en `GET /trips/{tripId}`,
+        para no revelar que el viaje existe.
+      x-allowed-roles: [CLIENT, DRIVER, OPERATOR]
+      responses:
+        '200':
+          description: Historial del viaje.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tripId, transitions]
+                properties:
+                  tripId:
+                    $ref: '#/components/schemas/Id'
+                  transitions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TripTransition'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}/arrived:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [Lifecycle]
+      operationId: registerArrival
+      summary: El conductor llegó al punto de retiro
+      description: |
+        RF-6.3. `PENDING_ARRIVAL → DRIVER_ARRIVED`. Publica `DriverArrived`.
+        **Roles permitidos:** el `DRIVER` asignado.
+      x-allowed-roles: [DRIVER]
+      responses:
+        '200':
+          $ref: '#/components/responses/TripUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}/start:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [Lifecycle]
+      operationId: startTrip
+      summary: Iniciar el viaje validando el código QR
+      description: |
+        RF-6.4. `DRIVER_ARRIVED → IN_PROGRESS`. Publica `TripStarted`.
+
+        El conductor envía el código leído del QR que muestra el cliente. M6 lo valida y lo
+        consume contra M8 (QR temporal de un solo uso, RF-8.3). Si M8 no responde dentro del
+        timeout configurado se devuelve `503` con `Retry-After`; el viaje no cambia de estado.
+
+        **Roles permitidos:** el `DRIVER` asignado.
+      x-allowed-roles: [DRIVER]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartTripRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TripUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [Lifecycle]
+      operationId: completeTrip
+      summary: Finalizar el viaje
+      description: |
+        RF-6.5. `IN_PROGRESS → COMPLETED`. Publica `TripCompleted`, que dispara el cobro (M7)
+        y el comprobante (M8). La duración la calcula M6 a partir de las fechas de inicio y fin.
+
+        Ante pedidos concurrentes sólo uno finaliza el viaje; el resto recibe `409` (RNF-08).
+
+        **Roles permitidos:** el `DRIVER` asignado.
+      x-allowed-roles: [DRIVER]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteTripRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TripUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /trips/{tripId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      tags: [Lifecycle]
+      operationId: cancelTrip
+      summary: Cancelar el viaje con motivo
+      description: |
+        RF-6.6 y RF-6.7. `→ CANCELLED`. Publica `TripCancelled`.
+
+        | Rol | Desde | Motivos |
+        |---|---|---|
+        | `CLIENT` del viaje | `PENDING_ARRIVAL`, `DRIVER_ARRIVED` | `CHANGE_OF_PLANS`, `EXCESSIVE_DELAY`, `DRIVER_NO_SHOW`, `OTHER` |
+        | `DRIVER` asignado | `PENDING_ARRIVAL`, `DRIVER_ARRIVED` | `CLIENT_NO_SHOW`, `VEHICLE_PROBLEM`, `ORIGIN_UNREACHABLE`, `OTHER` |
+        | `OPERATOR` | `PENDING_ARRIVAL`, `DRIVER_ARRIVED`, `IN_PROGRESS` | `SECURITY_INCIDENT`, `ADMINISTRATIVE_BLOCK`, `OTHER` |
+
+        `CLIENT_NO_SHOW` sólo se acepta desde 5 minutos después de `arrivedAt`. Antes de ese plazo se
+        responde `422 REASON_NOT_ALLOWED`. El plazo es configurable por el servicio.
+
+        `requiresRedispatch` fija si M5 debe buscar otro conductor:
+
+        | Quién cancela | Motivo | `requiresRedispatch` |
+        |---|---|---|
+        | `DRIVER` | cualquiera excepto `CLIENT_NO_SHOW` | `true` |
+        | `DRIVER` | `CLIENT_NO_SHOW` | `false` |
+        | `CLIENT` | cualquiera | `false` |
+        | `OPERATOR` | cualquiera | `false` |
+
+        Con `OPERATOR` siempre es `false`: la decisión es administrativa o por incidente, y si hace
+        falta re-despachar lo pide el operador explícitamente. Así M5 nunca recibe dos pedidos de
+        asignación por el mismo viaje.
+
+        El eventual cargo de cancelación lo calcula M7 a partir del evento.
+      x-allowed-roles: [CLIENT, DRIVER, OPERATOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelTripRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TripUpdated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /health:
+    get:
+      tags: [Health]
+      operationId: healthCheck
+      summary: Liveness (el proceso está vivo)
+      description: No consulta dependencias. Es el que usa el HEALTHCHECK de Docker.
+      security: []
+      responses:
+        '200':
+          description: El servicio está operativo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    examples: [UP]
+                  timestamp:
+                    type: string
+                    format: date-time
+
+  /health/details:
+    get:
+      tags: [Health]
+      operationId: healthDetails
+      summary: Readiness y diagnóstico de dependencias
+      description: |
+        RNF-14. Verifica PostgreSQL, RabbitMQ y Redis, con un timeout de 1,5 s cada uno, y la bandeja
+        de salida de eventos.
+        - `OK`: todo responde.
+        - `DEGRADED` (200): falla RabbitMQ o Redis, o hay eventos esperando hace más de 60 s.
+          El servicio sigue atendiendo.
+        - `ERROR` (503): PostgreSQL no responde y el servicio no puede atender pedidos.
+
+        Un componente desactivado por configuración figura como `NOT_CONFIGURED`. Nunca expone
+        credenciales.
+      security: []
+      responses:
+        '200':
+          description: El servicio puede atender pedidos (`OK` o `DEGRADED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+        '503':
+          description: El servicio no puede atender pedidos (`ERROR`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token emitido por M1 (Identidad y Acceso).
+
+  parameters:
+    TripId:
+      name: tripId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Identificador para correlacionar logs y eventos entre módulos (RNF-14).
+      schema:
+        type: string
+        maxLength: 100
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Versión del viaje (`ETag`) sobre la que se quiere actuar. Si no coincide se responde `412`.
+      schema:
+        type: string
+        examples: ['"3"']
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Clave única del pedido (1 a 200 caracteres, se recomienda un UUID). Repetirla devuelve la
+        respuesta exitosa original, con el header `Idempotent-Replayed: true`, sin aplicar la acción
+        otra vez. Se recuerda durante 24 horas. Si el pedido original todavía se procesa responde
+        `409 REQUEST_IN_PROGRESS`; si se reutiliza con otro cuerpo, `422 IDEMPOTENCY_KEY_REUSED`.
+        Los errores no se guardan: se puede reintentar con la misma clave.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: |
+        `ETag` que el cliente ya tiene. Si coincide con la versión actual del viaje, se responde
+        `304 Not Modified` sin cuerpo (GET condicional, RFC 9110).
+      schema:
+        type: string
+        examples: ['"4"']
+
+  headers:
+    ETag:
+      description: Versión actual del viaje.
+      schema:
+        type: string
+    IdempotentReplayed:
+      description: |
+        Vale `true` sólo cuando la respuesta se devolvió desde el registro de `Idempotency-Key`:
+        el pedido ya se había aplicado y no se ejecutó de nuevo. Si no está, la acción se aplicó
+        en este pedido o no se envió la clave.
+      schema:
+        type: string
+        enum: ['true']
+        examples: ['true']
+    RateLimitLimit:
+      description: Pedidos permitidos por minuto para este usuario o servicio.
+      schema:
+        type: integer
+    RateLimitRemaining:
+      description: Pedidos que todavía se pueden hacer en la ventana actual.
+      schema:
+        type: integer
+    RateLimitReset:
+      description: Segundos hasta que se reinicia la ventana de pedidos.
+      schema:
+        type: integer
+
+  responses:
+    NotModified:
+      description: |
+        El viaje no cambió desde la versión que el cliente ya tiene (`If-None-Match` coincide).
+        No lleva cuerpo.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+    TripUpdated:
+      description: Transición aplicada; se devuelve el viaje actualizado.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
+        Idempotent-Replayed:
+          $ref: '#/components/headers/IdempotentReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Trip'
+    BadRequest:
+      description: 'Datos de entrada inválidos (cuerpo, query o header `If-Match`). Código: `VALIDATION`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://movilidad.example/errors/validation
+            title: Datos inválidos
+            status: 400
+            code: VALIDATION
+            detail: distanceKm debe ser un número mayor o igual a 0.1
+            message: distanceKm debe ser un número mayor o igual a 0.1
+            timestamp: '2026-10-08T12:22:00Z'
+            errors:
+              - field: distanceKm
+                message: debe ser mayor o igual a 0.1
+    Unauthorized:
+      description: 'Falta el token o es inválido. Código: `UNAUTHENTICATED`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: 'El rol o el usuario no puede ejecutar la acción. Código: `FORBIDDEN`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://movilidad.example/errors/forbidden
+            title: Acción no permitida
+            status: 403
+            code: FORBIDDEN
+            detail: 'DRIVER no puede ejecutar COMPLETE: no es el conductor asignado al viaje'
+            message: 'DRIVER no puede ejecutar COMPLETE: no es el conductor asignado al viaje'
+            timestamp: '2026-10-08T12:22:00Z'
+    NotFound:
+      description: 'El viaje no existe o no es visible para el usuario. Código: `TRIP_NOT_FOUND`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: |
+        Conflicto con el estado actual. Códigos posibles:
+        - `INVALID_STATE_TRANSITION`: la acción no es válida en el estado actual del viaje.
+        - `CONCURRENCY_CONFLICT`: otro pedido modificó el viaje al mismo tiempo.
+        - `REQUEST_ID_CONFLICT`: el `requestId` ya tiene un viaje, pero con datos distintos a los del pedido.
+        - `REQUEST_IN_PROGRESS`: otro pedido con la misma `Idempotency-Key` todavía se está procesando.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://movilidad.example/errors/invalid-state-transition
+            title: Transición inválida
+            status: 409
+            code: INVALID_STATE_TRANSITION
+            detail: No se puede ejecutar COMPLETE sobre un viaje en estado COMPLETED
+            message: No se puede ejecutar COMPLETE sobre un viaje en estado COMPLETED
+            timestamp: '2026-10-08T12:22:00Z'
+            currentState: COMPLETED
+    PreconditionFailed:
+      description: 'El `If-Match` no coincide con la versión actual. Código: `PRECONDITION_FAILED`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: |
+        El pedido es válido en forma pero no se puede aplicar. Códigos posibles:
+        - `INVALID_VERIFICATION_CODE`: el código QR es incorrecto, venció o ya se usó.
+        - `REASON_NOT_ALLOWED`: el motivo no corresponde al rol o todavía no aplica.
+        - `IDEMPOTENCY_KEY_REUSED`: la `Idempotency-Key` ya se usó con un cuerpo distinto.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: 'El cuerpo supera 16 KB. Código: `PAYLOAD_TOO_LARGE`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: |
+        Se superó el límite de pedidos por minuto del usuario. Código: `TOO_MANY_REQUESTS`.
+        `Retry-After` indica en cuántos segundos se puede volver a intentar.
+      headers:
+        Retry-After:
+          description: Segundos hasta que se reinicia el límite.
+          schema:
+            type: integer
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    DependencyUnavailable:
+      description: 'Un módulo del que depende la operación no respondió a tiempo. Código: `DEPENDENCY_UNAVAILABLE`.'
+      headers:
+        Retry-After:
+          description: Segundos sugeridos antes de reintentar.
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    Id:
+      type: string
+      format: uuid
+
+    TripState:
+      type: string
+      enum: [PENDING_ARRIVAL, DRIVER_ARRIVED, IN_PROGRESS, COMPLETED, CANCELLED]
+
+    TripAction:
+      type: string
+      enum: [CREATE, REGISTER_ARRIVAL, START, COMPLETE, CANCEL]
+
+    Role:
+      type: string
+      enum: [CLIENT, DRIVER, OPERATOR, SYSTEM]
+
+    CancellationRole:
+      type: string
+      description: |
+        Rol que puede ejecutar una cancelación. Es un subconjunto de `Role`: `SYSTEM` queda afuera
+        porque los módulos de servicio no cancelan viajes.
+      enum: [CLIENT, DRIVER, OPERATOR]
+
+    VehicleType:
+      type: string
+      enum: [CAR, MOTORCYCLE]
+
+    CancellationReason:
+      type: string
+      enum:
+        - CHANGE_OF_PLANS
+        - EXCESSIVE_DELAY
+        - DRIVER_NO_SHOW
+        - CLIENT_NO_SHOW
+        - VEHICLE_PROBLEM
+        - ORIGIN_UNREACHABLE
+        - SECURITY_INCIDENT
+        - ADMINISTRATIVE_BLOCK
+        - OTHER
+
+    CreateTripRequest:
+      type: object
+      required:
+        - requestId
+        - clientId
+        - driverId
+        - vehicleId
+        - vehicleType
+        - originLatitude
+        - originLongitude
+        - destinationLatitude
+        - destinationLongitude
+      properties:
+        requestId:
+          $ref: '#/components/schemas/Id'
+        reservationId:
+          description: Presente si la solicitud se originó en una reserva (M9).
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        originLatitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        originLongitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        destinationLatitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        destinationLongitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        originAddress:
+          type: string
+          maxLength: 300
+        destinationAddress:
+          type: string
+          maxLength: 300
+
+    StartTripRequest:
+      type: object
+      required: [verificationToken]
+      properties:
+        verificationToken:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Código leído del QR que muestra el cliente.
+
+    CompleteTripRequest:
+      type: object
+      required: [distanceKm]
+      properties:
+        distanceKm:
+          type: number
+          format: float
+          minimum: 0.1
+          description: Kilómetros recorridos, con decimales.
+          example: 6.4
+        finalLatitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        finalLongitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+
+    CancelTripRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          $ref: '#/components/schemas/CancellationReason'
+        detail:
+          type: string
+          maxLength: 500
+
+    Closure:
+      type: object
+      required: [distanceKm, durationSeconds]
+      properties:
+        distanceKm:
+          type: number
+          format: float
+          minimum: 0
+        durationSeconds:
+          type: integer
+          minimum: 0
+          description: |
+            Duración exacta, calculada por M6 como `completedAt - startedAt`. Es el valor que **M7 usa
+            para tarifar** (RF-7.1). `durationMinutes` se deriva de este y es solo para mostrar.
+        finalLatitude:
+          type: number
+          format: double
+        finalLongitude:
+          type: number
+          format: double
+
+    Cancellation:
+      type: object
+      required: [cancelledBy, reason, previousState, requiresRedispatch]
+      properties:
+        cancelledBy:
+          $ref: '#/components/schemas/CancellationRole'
+        reason:
+          $ref: '#/components/schemas/CancellationReason'
+        detail:
+          type: string
+        previousState:
+          $ref: '#/components/schemas/TripState'
+        requiresRedispatch:
+          type: boolean
+          description: Verdadero si la solicitud debe volver a M5 para buscar otro conductor.
+
+    Trip:
+      type: object
+      required:
+        - id
+        - requestId
+        - reservationId
+        - clientId
+        - driverId
+        - vehicleId
+        - vehicleType
+        - originLatitude
+        - originLongitude
+        - destinationLatitude
+        - destinationLongitude
+        - state
+        - version
+        - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        requestId:
+          $ref: '#/components/schemas/Id'
+        reservationId:
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        originLatitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        originLongitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        destinationLatitude:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        destinationLongitude:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        originAddress:
+          type: string
+        destinationAddress:
+          type: string
+        state:
+          $ref: '#/components/schemas/TripState'
+        version:
+          type: integer
+          minimum: 1
+          description: Aumenta en 1 con cada transición. Es el valor del `ETag`.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+          description: Momento de la última transición del viaje.
+        arrivedAt:
+          type: [string, 'null']
+          format: date-time
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+        distanceKm:
+          description: Kilómetros recorridos. `null` hasta que el viaje se completa.
+          type: [number, 'null']
+          format: float
+        durationMinutes:
+          description: |
+            Duración en minutos, **solo para mostrar**: se calcula como `round(durationSeconds / 60)`
+            (redondeo al más cercano) con un mínimo de 1. El valor exacto, y el que **M7 debe usar para
+            tarifar**, es `closure.durationSeconds`. `null` hasta que el viaje se completa.
+          type: [integer, 'null']
+          minimum: 1
+        closure:
+          description: Presente cuando el estado es `COMPLETED`.
+          oneOf:
+            - $ref: '#/components/schemas/Closure'
+            - type: 'null'
+        cancellation:
+          description: Presente cuando el estado es `CANCELLED`.
+          oneOf:
+            - $ref: '#/components/schemas/Cancellation'
+            - type: 'null'
+      example:
+        id: 7b0e3a8e-4f7c-4d1a-9a52-1f0c2f9d6b11
+        requestId: 0c6a4f0e-8f43-4d3b-a3b7-6a1f2c8e9d10
+        reservationId: null
+        clientId: 3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+        driverId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+        vehicleId: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5e
+        vehicleType: CAR
+        originLatitude: -34.6037
+        originLongitude: -58.3816
+        destinationLatitude: -34.5889
+        destinationLongitude: -58.3974
+        originAddress: Av. Corrientes 1000
+        destinationAddress: Av. Santa Fe 3000
+        state: COMPLETED
+        version: 4
+        createdAt: '2026-10-08T12:00:00Z'
+        updatedAt: '2026-10-08T12:22:00Z'
+        arrivedAt: '2026-10-08T12:05:00Z'
+        startedAt: '2026-10-08T12:07:00Z'
+        completedAt: '2026-10-08T12:22:00Z'
+        cancelledAt: null
+        distanceKm: 4.2
+        durationMinutes: 15
+        closure: { distanceKm: 4.2, durationSeconds: 900 }
+        cancellation: null
+
+    TripSummary:
+      type: object
+      required: [id, state, vehicleType, clientId, driverId, createdAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        state:
+          $ref: '#/components/schemas/TripState'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        originAddress:
+          type: string
+        destinationAddress:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        distanceKm:
+          type: [number, 'null']
+          format: float
+          minimum: 0
+        durationMinutes:
+          type: [integer, 'null']
+          minimum: 1
+
+    TripSummaryPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TripSummary'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+
+    TripTransition:
+      type: object
+      required: [sequence, from, to, action, actor, occurredAt]
+      properties:
+        sequence:
+          type: integer
+          minimum: 1
+        from:
+          description: '`null` en la creación del viaje.'
+          oneOf:
+            - $ref: '#/components/schemas/TripState'
+            - type: 'null'
+        to:
+          $ref: '#/components/schemas/TripState'
+        action:
+          $ref: '#/components/schemas/TripAction'
+        actor:
+          type: object
+          required: [role, id]
+          properties:
+            role:
+              $ref: '#/components/schemas/Role'
+            id:
+              type: string
+              description: |
+                Identificador de quien ejecutó la transición. Con rol `SYSTEM` lleva el nombre del
+                servicio emisor (por ejemplo `m5-dispatch-service`), no un UUID de usuario.
+        occurredAt:
+          type: string
+          format: date-time
+        reason:
+          $ref: '#/components/schemas/CancellationReason'
+        detail:
+          type: string
+
+    ComponentStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [OK, ERROR, NOT_CONFIGURED]
+        latencyMs:
+          type: integer
+        detail:
+          type: string
+
+    HealthReport:
+      type: object
+      required: [status, version, upSince, components, outbox]
+      properties:
+        status:
+          type: string
+          enum: [OK, DEGRADED, ERROR]
+        version:
+          type: string
+        upSince:
+          type: string
+          format: date-time
+        components:
+          type: object
+          required: [postgres, rabbitmq, redis]
+          properties:
+            postgres:
+              $ref: '#/components/schemas/ComponentStatus'
+            rabbitmq:
+              $ref: '#/components/schemas/ComponentStatus'
+            redis:
+              $ref: '#/components/schemas/ComponentStatus'
+        outbox:
+          description: '`null` si no se pudo consultar (por ejemplo, con la base caída).'
+          oneOf:
+            - type: object
+              required: [pending, oldestPendingSeconds]
+              properties:
+                pending:
+                  type: integer
+                  minimum: 0
+                oldestPendingSeconds:
+                  type: integer
+                  minimum: 0
+            - type: 'null'
+      example:
+        status: DEGRADED
+        version: 1.0.0
+        upSince: '2026-10-08T15:00:00Z'
+        components:
+          postgres: { status: OK, latencyMs: 2 }
+          rabbitmq: { status: ERROR, latencyMs: 3, detail: 'connect ECONNREFUSED 10.0.0.5:5672' }
+          redis: { status: OK, latencyMs: 1 }
+        outbox: { pending: 4, oldestPendingSeconds: 12 }
+
+    Problem:
+      type: object
+      description: Error en formato RFC 9457 (problem+json), común a todos los módulos.
+      required: [type, title, status, code, message, timestamp]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        message:
+          type: string
+          description: Texto legible del error, equivalente a `detail`.
+        timestamp:
+          type: string
+          format: date-time
+        instance:
+          type: string
+        code:
+          type: string
+          description: Código estable para que los clientes decidan sin leer textos.
+          enum:
+            - VALIDATION
+            - UNAUTHENTICATED
+            - PAYLOAD_TOO_LARGE
+            - FORBIDDEN
+            - TRIP_NOT_FOUND
+            - ROUTE_NOT_FOUND
+            - INVALID_STATE_TRANSITION
+            - CONCURRENCY_CONFLICT
+            - REQUEST_ID_CONFLICT
+            - REQUEST_IN_PROGRESS
+            - PRECONDITION_FAILED
+            - INVALID_VERIFICATION_CODE
+            - REASON_NOT_ALLOWED
+            - IDEMPOTENCY_KEY_REUSED
+            - TOO_MANY_REQUESTS
+            - DEPENDENCY_UNAVAILABLE
+            - INTERNAL_ERROR
+        currentState:
+          $ref: '#/components/schemas/TripState'
+        correlationId:
+          type: string
+        errors:
+          type: array
+          description: Detalle por campo cuando `code` es `VALIDATION`.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    # ------------------------------------------------------------------
+    # Catálogo de eventos asíncronos publicados por M6 (RNF-03 / RNF-10)
+    # ------------------------------------------------------------------
+    EventEnvelope:
+      type: object
+      description: Sobre común de todos los eventos de dominio publicados por M6.
+      required: [eventId, eventType, eventVersion, occurredAt, tripId, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Identificador único del evento. Los consumidores deduplican por este valor (RNF-09).
+        eventType:
+          type: string
+          enum: [TripCreated, DriverArrived, TripStarted, TripCompleted, TripCancelled]
+        eventVersion:
+          type: integer
+          minimum: 1
+          description: Versión del esquema del payload. Hoy `1`; sube sólo ante cambios incompatibles.
+        occurredAt:
+          type: string
+          format: date-time
+        tripId:
+          $ref: '#/components/schemas/Id'
+        correlationId:
+          type: string
+          description: Identificador de correlación propagado desde la petición original (RNF-14).
+        payload:
+          type: object
+          description: Datos del evento. El esquema concreto depende de `eventType`.
+
+    TripCreatedPayload:
+      type: object
+      required: [requestId, clientId, driverId, vehicleId, vehicleType]
+      properties:
+        requestId:
+          $ref: '#/components/schemas/Id'
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        reservationId:
+          oneOf:
+            - $ref: '#/components/schemas/Id'
+            - type: 'null'
+        originLatitude:
+          type: number
+          format: double
+        originLongitude:
+          type: number
+          format: double
+        destinationLatitude:
+          type: number
+          format: double
+        destinationLongitude:
+          type: number
+          format: double
+        originAddress:
+          type: string
+        destinationAddress:
+          type: string
+
+    TripStatusPayload:
+      type: object
+      description: Datos mínimos para notificar a las partes del viaje.
+      required: [clientId, driverId]
+      properties:
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+
+    TripCompletedPayload:
+      type: object
+      required: [clientId, driverId, vehicleId, vehicleType, closure, startedAt, completedAt, durationMinutes]
+      properties:
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        vehicleId:
+          $ref: '#/components/schemas/Id'
+        vehicleType:
+          $ref: '#/components/schemas/VehicleType'
+        closure:
+          $ref: '#/components/schemas/Closure'
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          description: Solo para mostrar. Se deriva de `closure.durationSeconds`.
+          type: integer
+          minimum: 1
+
+    TripCancelledPayload:
+      type: object
+      required: [requestId, clientId, driverId, cancelledBy, reason, previousState, requiresRedispatch, secondsSinceCreation]
+      properties:
+        requestId:
+          $ref: '#/components/schemas/Id'
+        clientId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        cancelledBy:
+          $ref: '#/components/schemas/CancellationRole'
+        reason:
+          $ref: '#/components/schemas/CancellationReason'
+        detail:
+          type: string
+        previousState:
+          $ref: '#/components/schemas/TripState'
+        requiresRedispatch:
+          type: boolean
+          description: Verdadero si la solicitud debe volver a M5 para buscar otro conductor.
+        secondsSinceCreation:
+          type: integer
+          minimum: 0
+
+    TripCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [TripCreated]
+            payload:
+              $ref: '#/components/schemas/TripCreatedPayload'
+
+    DriverArrivedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [DriverArrived]
+            payload:
+              $ref: '#/components/schemas/TripStatusPayload'
+
+    TripStartedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [TripStarted]
+            payload:
+              $ref: '#/components/schemas/TripStatusPayload'
+
+    TripCompletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [TripCompleted]
+            payload:
+              $ref: '#/components/schemas/TripCompletedPayload'
+
+    TripCancelledEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          required: [payload]
+          properties:
+            eventType:
+              type: string
+              enum: [TripCancelled]
+            payload:
+              $ref: '#/components/schemas/TripCancelledPayload'

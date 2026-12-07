@@ -1,0 +1,2 @@
+# Los espacios en líneas vacías son marcadores válidos de contexto en un parche Git.
+*.patch whitespace=-blank-at-eol

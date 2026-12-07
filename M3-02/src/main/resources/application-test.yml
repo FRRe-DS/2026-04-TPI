@@ -1,0 +1,44 @@
+server:
+  port: 0
+
+spring:
+  config:
+    activate:
+      on-profile: test
+
+  datasource:
+    url: jdbc:h2:mem:m3_test_db;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ${M3_H2_PASSWORD:}
+
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    open-in-view: false
+
+  flyway:
+    enabled: false
+
+app:
+  security:
+    mock-subject: ""
+
+logging:
+  level:
+    ar.edu.utn.frre.m3: WARN
+
+m3:
+  # Conserva las pruebas anteriores de compatibilidad; las pruebas 3.0.1 lo desactivan explícitamente.
+  legacy-offers-enabled: true
+  integration:
+    worker-enabled: false
+    m6-sync-enabled: false
+  # Control periódico de aptitud (T7): en las pruebas se invoca a mano.
+  dispatchability:
+    enabled: false
+
+location-simulator:
+  enabled: false

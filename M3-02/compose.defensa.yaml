@@ -1,0 +1,106 @@
+# Complementa compose.yaml. No levanta M5, M6 ni RabbitMQ.
+services:
+  keycloak:
+    volumes: !override
+      - ./.local/defensa/keycloak:/opt/keycloak/data/import:ro
+
+  m3-app:
+    image: m3-defensa:local
+    environment:
+      SPRING_PROFILES_ACTIVE: docker,defensa
+      M4_BASE_URL: ${M4_BASE_URL:-http://m4:8000}
+      # Estado de M4 en la pantalla de ingreso: el front (el que abre el botón), que reenvía /health a la API.
+      M4_HEALTH_URL: http://m4-front:8080/health/ready
+      OIDC_TECH_TOKEN_URI: http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/token
+      OIDC_TECH_CLIENT_ID: m3-m4-demo
+      OIDC_TECH_CLIENT_SECRET: ${M3_TECH_SECRET:?Ejecutar bash scripts/defensa.sh iniciar}
+      DEMO_M4_PROXY_SECRET: ${M3_TECH_SECRET}
+      DEMO_M4_CLIENT_SECRET: ${M4_CLIENT_SECRET:?Ejecutar bash scripts/defensa.sh iniciar}
+      LOCATION_SIMULATOR_INTERVAL_MS: "2000"
+      M6_SYNC_ENABLED: "false"
+      M6_EVENTS_ENABLED: "false"
+      DEMO_ACCESS_ENABLED: "false"
+    depends_on:
+      m4:
+        condition: service_healthy
+
+  m4:
+    # Se construye desde la copia local del repositorio oficial del grupo 3.
+    image: m4-g03-defensa:local
+    build:
+      context: ${M4_SOURCE_DIR:-../M4-GRUPO-3}
+    restart: unless-stopped
+    ports:
+      - "8004:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://m4_local:${M3_TECH_SECRET}@m4-postgres:5432/m4_db
+      REDIS_HOST: m4-redis
+      REDIS_PORT: "6379"
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/certs
+      M3_BASE_URL: http://m3-app:3003/api/v1
+      # La búsqueda de cercanos de M4 consulta GET /conductores de M3 con el cliente oficial de M4
+      # (grupo-03, rol ubicacion-be). M4 toma el secreto de G2_CLIENT_SECRET cuando el cliente es M3_CLIENT_ID2.
+      KEYCLOAK_TOKEN_URL: http://keycloak:8080/realms/ds-2026-realm/protocol/openid-connect/token
+      M3_KEYCLOAK_CLIENT_ID: grupo-03
+      M3_CLIENT_ID2: grupo-03
+      G2_CLIENT_SECRET: ${M4_CLIENT_SECRET:?Ejecutar bash scripts/defensa.sh iniciar}
+      OTEL_SDK_DISABLED: "true"
+      LOG_LEVEL: INFO
+    depends_on:
+      m4-postgres:
+        condition: service_healthy
+      m4-redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    networks: [m3_network]
+
+  m4-front:
+    # Front oficial de la misma copia local de M4.
+    # nginx sirve la app y reenvía /api y /health a la API de M4. Se abre en http://localhost:8040
+    image: m4-g03-front-defensa:local
+    build:
+      context: ${M4_SOURCE_DIR:-../M4-GRUPO-3}/frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8040:8080"
+    environment:
+      API_UPSTREAM: http://m4:8000
+      M4_INTERNAL_PROXY_SECRET: ${M3_TECH_SECRET}
+      NGINX_ENVSUBST_FILTER: 'API_UPSTREAM|M4_INTERNAL_PROXY_SECRET'
+    depends_on:
+      m4:
+        condition: service_healthy
+    networks: [m3_network]
+
+  m4-postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: m4_local
+      POSTGRES_PASSWORD: ${M3_TECH_SECRET}
+      POSTGRES_DB: m4_db
+    volumes:
+      - m4_defensa_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U m4_local -d m4_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [m3_network]
+
+  m4-redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [m3_network]
+
+volumes:
+  m4_defensa_data:

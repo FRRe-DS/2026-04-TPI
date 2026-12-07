@@ -1,0 +1,103 @@
+{
+  "realm": "${realm_name}",
+  "enabled": true,
+  "displayName": "Desarrollo de Software 2025 (Azure)",
+  "roles": {
+    "realm": [
+      { "name": "DRIVER", "description": "Conductor" },
+      { "name": "OPERATOR", "description": "Operador" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "m3-web-client",
+      "name": "M3 Web (Azure)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "${m3_url}/login/oauth2/code/keycloak",
+        "${m3_url}/*"
+      ],
+      "webOrigins": [
+        "${m3_url}"
+      ],
+      "protocolMappers": [
+        {
+          "name": "M3 realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "+"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "c7c497ec-71cf-48ba-a387-23df38eda8d6",
+      "username": "m3-demo",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "m3-demo@example.com",
+      "firstName": "Conductor",
+      "lastName": "Demo",
+      "credentials": [
+        { "type": "password", "value": "m3-demo-local", "temporary": false }
+      ],
+      "realmRoles": [ "DRIVER" ]
+    },
+    {
+      "id": "c899fd5d-ae10-4e02-b31f-61dfa4c43c49",
+      "username": "m3-operator",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "m3-operator@example.com",
+      "firstName": "Operador",
+      "lastName": "Demo",
+      "credentials": [
+        { "type": "password", "value": "m3-operator-local", "temporary": false }
+      ],
+      "realmRoles": [ "OPERATOR" ]
+    },
+    {
+      "id": "eec92a34-9ac1-4d78-b0fd-784c25fd5fdd",
+      "username": "m3-alta-prueba",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "m3-alta-prueba@example.com",
+      "firstName": "Alta",
+      "lastName": "Sin Perfil",
+      "credentials": [
+        { "type": "password", "value": "m3-alta-prueba-local", "temporary": false }
+      ],
+      "realmRoles": [ "DRIVER" ]
+    },
+    {
+      "id": "ad7b869b-18d8-41a0-baba-ed98a7484794",
+      "username": "m3-alta-prueba-2",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "m3-alta-prueba-2@example.com",
+      "firstName": "Alta",
+      "lastName": "Sin Perfil 2",
+      "credentials": [
+        { "type": "password", "value": "m3-alta-prueba-2-local", "temporary": false }
+      ],
+      "realmRoles": [ "DRIVER" ]
+    }
+  ]
+}
