@@ -104,6 +104,10 @@ function iniciarKeycloakFalso() {
   return new Promise((resolve) => {
     keycloakFalso = http.createServer((req, res) => {
       const esperado = `/realms/${KC_REALM}/protocol/openid-connect/certs`;
+      if (req.method === 'POST' && req.url === `/realms/${KC_REALM}/protocol/openid-connect/token`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ access_token: 'token-servicio-m3', expires_in: 300 }));
+      }
       if (req.url === esperado) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(
@@ -156,6 +160,8 @@ const SOLICITUD_ROW = {
 const CONDUCTOR_M4 = { conductor_id: 'cond-1', tipo_vehiculo: 'AUTO', latitud: -27.45, longitud: -58.98 };
 const ESTADO_MOCKS = { config: { m3Modo: 'aceptar', m3DemoraMs: 1500 }, lotesRecibidos: 2, ultimasDecisiones: [] };
 let ultimoCuerpoControl = null;
+let ultimaAutorizacionM3 = null;
+const CONDUCTOR_M3 = { id: 'f0000000-0000-0000-0000-000000000002', nombre: 'María', apellido: 'Demo', habilitacion: 'APROBADA', estado: 'DISPONIBLE', vehiculos: [] };
 
 function iniciarBackendFalso(puerto = 0) {
   return new Promise((resolve) => {
@@ -207,6 +213,13 @@ function iniciarBackendFalso(puerto = 0) {
         return json(200, { conductores: [CONDUCTOR_M4], generado_en: '2026-12-06T12:00:00.000Z' });
       }
 
+      // M3 real (montado bajo /m3 para no chocar con la ruta de M4)
+      if (req.method === 'GET' && ruta === '/m3/health/live') return json(200, { status: 'UP' });
+      if (req.method === 'GET' && ruta === '/m3/api/v1/conductores') {
+        ultimaAutorizacionM3 = req.headers.authorization || null;
+        return json(200, [CONDUCTOR_M3]);
+      }
+
       // Control de los mocks: GET /estado, POST /config y POST /reset
       if (req.method === 'GET' && ruta === '/estado') return json(200, ESTADO_MOCKS);
       if (req.method === 'POST' && (ruta === '/config' || ruta === '/reset')) {
@@ -251,6 +264,9 @@ function iniciarBff() {
     process.env.API_URL            = apiUrl;
     process.env.M4_URL             = apiUrl;
     process.env.MOCKS_CONTROL_URL  = apiUrl;
+    process.env.M3_URL             = `${apiUrl}/m3`;
+    process.env.M3_CLIENT_ID       = 'm5-cliente-m3';
+    process.env.M3_CLIENT_SECRET   = 'secreto-de-prueba';
     process.env.KEYCLOAK_URL       = kcUrl;
     process.env.KEYCLOAK_REALM     = KC_REALM;
     process.env.KEYCLOAK_CLIENT_ID = KC_CLIENT_ID;
@@ -583,5 +599,27 @@ describe('Front unificado: mapa de M4 y simulación de módulos', () => {
       const r = await request(`${bffUrl}${pagina}`);
       assert.equal(r.status, 200, pagina);
     }
+  });
+});
+
+describe('Front unificado: conductores de M3 real', () => {
+  test('GET /api/m3/conductores: cliente 403; encargado 200 con token de servicio hacia M3', async () => {
+    assert.equal((await request(`${bffUrl}/api/m3/conductores`, { headers: bearer(['clientes-be']) })).status, 403);
+    const r = await request(`${bffUrl}/api/m3/conductores`, { headers: bearer(['solicitud-be']) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.conductores, [CONDUCTOR_M3]);
+    assert.equal(ultimaAutorizacionM3, 'Bearer token-servicio-m3');
+  });
+
+  test('GET /api/m3/estado: informa si M3 real está configurado y responde', async () => {
+    const r = await request(`${bffUrl}/api/m3/estado`, { headers: bearer(['solicitud-be']) });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.configurado, true);
+    assert.equal(r.body.disponible, true);
+  });
+
+  test('conductores.html se sirve como archivo estático', async () => {
+    assert.equal((await request(`${bffUrl}/conductores.html`)).status, 200);
+    assert.equal((await request(`${bffUrl}/js/conductores.js`)).status, 200);
   });
 });

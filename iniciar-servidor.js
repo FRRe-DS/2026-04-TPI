@@ -8,6 +8,15 @@ process.chdir(ROOT_DIR);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Modo M3 real: `arrancar-todo.bat m3` o `node iniciar-servidor.js --m3`. Usa M3-02 en lugar del mock de M3.
+const USAR_M3_REAL = process.argv.includes('--m3') || process.env.USAR_M3_REAL === '1';
+
+// KC_HOSTNAME fija el issuer (http://localhost:8081/...) aunque el token se pida por 127.0.0.1 o, desde
+// Docker, por host.docker.internal. Sin esto M5 rechaza los tokens que pide M3 real dentro de su contenedor.
+const DOCKER_RUN_KEYCLOAK =
+  'docker run -d --name keycloak -p 127.0.0.1:8081:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=Admin123! ' +
+  '-e KC_HOSTNAME=http://localhost:8081 -e KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true quay.io/keycloak/keycloak:26.8.1 start-dev';
+
 // Libera procesos previos que estén ocupando los puertos locales del backend o frontend.
 function liberarPuertos(puertos) {
   try {
@@ -227,8 +236,17 @@ function asegurarDocker() {
     try {
       puertoMapeado = execSync('docker port keycloak 8080', { encoding: 'utf8' });
     } catch {}
+    let entorno = '';
+    try {
+      entorno = execSync('docker inspect keycloak --format "{{range .Config.Env}}{{println .}}{{end}}"', { encoding: 'utf8' });
+    } catch {}
     if (!puertoMapeado.includes('8081')) {
       console.log('  - Recreando contenedor Keycloak en el puerto 8081...');
+      execSync('docker rm -f keycloak', { stdio: 'ignore' });
+      existeKc = false;
+    } else if (!entorno.includes('KC_HOSTNAME=http://localhost:8081')) {
+      // Contenedor viejo sin issuer fijo: se recrea. El realm y los usuarios se vuelven a crear abajo.
+      console.log('  - Recreando contenedor Keycloak con issuer fijo (KC_HOSTNAME=http://localhost:8081)...');
       execSync('docker rm -f keycloak', { stdio: 'ignore' });
       existeKc = false;
     }
@@ -240,7 +258,7 @@ function asegurarDocker() {
   } else {
     console.log('  - Creando contenedor Keycloak en http://localhost:8081 (primera vez)...');
     execSync(
-      'docker run -d --name keycloak -p 127.0.0.1:8081:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=Admin123! quay.io/keycloak/keycloak:26.8.1 start-dev',
+      DOCKER_RUN_KEYCLOAK,
       { stdio: 'inherit' }
     );
   }
@@ -292,7 +310,7 @@ async function configurarKeycloak() {
     console.log('  - Recreando contenedor Keycloak para sincronizar credenciales admin...');
     execSync('docker rm -f keycloak', { stdio: 'ignore' });
     execSync(
-      'docker run -d --name keycloak -p 127.0.0.1:8081:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=Admin123! quay.io/keycloak/keycloak:26.8.1 start-dev',
+      DOCKER_RUN_KEYCLOAK,
       { stdio: 'inherit' }
     );
     if (!(await esperarMaster())) {
@@ -542,6 +560,30 @@ async function asegurarMocks() {
   throw new Error('Los mocks M2-M9 no respondieron en 30 segundos.');
 }
 
+// Si los mocks ya corren con otro modo de M3 (simulado o real), se cierran para relanzarlos con el correcto.
+async function reiniciarMocksSiCambioM3() {
+  let modoActual = null;
+  try {
+    const r = await fetch('http://127.0.0.1:3999/estado', { signal: AbortSignal.timeout(1500) });
+    if (r.ok) modoActual = (await r.json()).m3 || 'simulado';
+  } catch {}
+  const modoPedido = USAR_M3_REAL ? 'real' : 'simulado';
+  if (modoActual && modoActual !== modoPedido) {
+    console.log(`  - Los mocks corren con M3 ${modoActual}; se reinician con M3 ${modoPedido}.`);
+    liberarPuertos([3999]);
+    await sleep(1500);
+  }
+  if (!USAR_M3_REAL) {
+    try {
+      const corriendo = execSync('docker ps --filter "name=^/m5-m3-app$" --format "{{.Names}}"', { encoding: 'utf8' }).trim();
+      if (corriendo) {
+        console.log('  ! M3 real (m5-m3-app) sigue corriendo y ocupa el puerto 3003: el mock de M3 no va a poder arrancar.');
+        console.log('    Detenelo con: docker compose -f compose.m3.yaml stop   (o arrancá con: arrancar-todo.bat m3)');
+      }
+    } catch {}
+  }
+}
+
 // Realiza una petición HTTP GET simple para verificar disponibilidad.
 function verificarHttp(puerto, ruta) {
   return new Promise((resolve) => {
@@ -583,6 +625,15 @@ function verificarHttp(puerto, ruta) {
 
     console.log('[6/7] Configurando realm, roles y usuarios en Keycloak...');
     await configurarKeycloak();
+
+    if (USAR_M3_REAL) {
+      console.log('[6.2/7] Modo M3 real: configurando Keycloak para M3-02...');
+      const { configurarKeycloakM3, ENTORNO_M5_CON_M3 } = require('./integracion-m3');
+      await configurarKeycloakM3();
+      // Las consolas que se abren después heredan estas variables; dotenv y --env-file no las pisan.
+      Object.assign(process.env, ENTORNO_M5_CON_M3);
+    }
+    await reiniciarMocksSiCambioM3();
 
     console.log('[6.5/7] Verificando mocks M2-M9 (M7 tarifas y M8 eventos)...');
     await asegurarMocks();
@@ -633,7 +684,15 @@ function verificarHttp(puerto, ruta) {
     console.log('- Keycloak       : http://localhost:8081 (admin / Admin123!)');
     console.log('- Usuario Cliente: cliente / cliente123');
     console.log('- Usuario Gestor : operador / operador123');
+    if (USAR_M3_REAL) {
+      console.log('- M3 real       : http://localhost:3003 (conductor m3-driver / m3-driver-123)');
+      console.log('                  se levanta en la consola "M3 - Conductores y Vehiculos (3003)"');
+    }
     console.log('==================================================\n');
+
+    if (USAR_M3_REAL) {
+      abrirConsola('M3 - Conductores y Vehiculos (3003)', 'node integracion-m3.js');
+    }
   } catch (err) {
     console.error('\n[ERROR] ' + err.message);
     process.exitCode = 1;

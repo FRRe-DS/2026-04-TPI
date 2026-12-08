@@ -20,6 +20,7 @@
       <div class="sidebar-label">MENÚ PRINCIPAL</div>
       <nav class="side-nav" aria-label="Menú principal">
         <a class="nav-item" data-role-link="encargado" href="/solicitudes.html"><span class="nav-icon">▤</span><span>Solicitudes creadas</span></a>
+        <a class="nav-item" data-role-link="encargado" href="/conductores.html"><span class="nav-icon">☺</span><span>Conductores</span></a>
         <a class="nav-item" data-role-link="encargado" href="/mapa.html"><span class="nav-icon">⌖</span><span>Mapa de conductores</span></a>
         <a class="nav-item active" data-role-link="encargado" href="/simulacion.html" aria-current="page"><span class="nav-icon">⚙</span><span>Simulación de módulos</span></a>
       </nav>
@@ -54,6 +55,7 @@
         <section class="sim-card">
           <h2>Escenario</h2>
           <p>Los cambios se aplican a los lotes nuevos. Para descartar respuestas pendientes usá «Reiniciar».</p>
+          <p id="m3-real-aviso" class="notice info" style="margin:0 0 14px">M3 real (M3-02) está en uso: las opciones de M3 no aplican. Las respuestas las da el conductor desde la app de M3.</p>
           <form id="config-form">
             <div class="sim-field">
               <label for="m3Modo">M3 · respuesta del conductor</label>

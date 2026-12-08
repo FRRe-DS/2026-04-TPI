@@ -1,0 +1,87 @@
+# M3 real (M3-02, Conductores y Vehículos) conectado al entorno local de M5.
+# Lo levanta integracion-m3.js; no hace falta usarlo a mano.
+#
+# M3 corre en Docker y llega a los servicios del host por host.docker.internal:
+#   Keycloak de M5 (8081), backend de M5 (3001), M4-14 (3000) y el mock de M6 (3006).
+# El issuer de los tokens es siempre http://localhost:8081/realms/ds-2026-realm: Keycloak se arranca con
+# KC_HOSTNAME fijo (iniciar-servidor.js), así que da igual por qué nombre se pida el token.
+name: m5-m3
+
+services:
+  m3-postgres:
+    image: postgres:16-alpine
+    container_name: m5-m3-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: m3_db
+      POSTGRES_USER: m3_user
+      POSTGRES_PASSWORD: m3_password
+    volumes:
+      - m5_m3_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U m3_user -d m3_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  m3-app:
+    build:
+      context: ./M3-02
+      dockerfile: Dockerfile
+    image: m5-m3-app:local
+    container_name: m5-m3-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3003:3003"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SERVER_PORT: "3003"
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://m3-postgres:5432/m3_db
+      SPRING_DATASOURCE_USERNAME: m3_user
+      SPRING_DATASOURCE_PASSWORD: m3_password
+      # Keycloak de M5: el navegador usa localhost:8081; el contenedor, host.docker.internal:8081.
+      OIDC_ISSUER: http://localhost:8081/realms/ds-2026-realm
+      OIDC_JWKS_URI: http://host.docker.internal:8081/realms/ds-2026-realm/protocol/openid-connect/certs
+      OIDC_AUTH_URI: http://localhost:8081/realms/ds-2026-realm/protocol/openid-connect/auth
+      OIDC_TOKEN_URI: http://host.docker.internal:8081/realms/ds-2026-realm/protocol/openid-connect/token
+      OIDC_USERINFO_URI: http://host.docker.internal:8081/realms/ds-2026-realm/protocol/openid-connect/userinfo
+      OIDC_END_SESSION_URI: http://localhost:8081/realms/ds-2026-realm/protocol/openid-connect/logout
+      OIDC_AUDIENCE: ""
+      OIDC_WEB_CLIENT_ID: m3-web-client
+      OIDC_WEB_CLIENT_SECRET: ""
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_KEYCLOAK_CLIENT_AUTHENTICATION_METHOD: none
+      SESSION_COOKIE_SECURE: "false"
+      # Identidad técnica de M3 para llamar a M5 (scope m5:offers:respond) y a M4.
+      OIDC_TECH_TOKEN_URI: http://host.docker.internal:8081/realms/ds-2026-realm/protocol/openid-connect/token
+      OIDC_TECH_CLIENT_ID: ${M3_TECH_CLIENT_ID:-m3-servicio}
+      OIDC_TECH_CLIENT_SECRET: ${M3_TECH_CLIENT_SECRET:-m3-servicio-local}
+      M5_BASE_URL: http://host.docker.internal:3001
+      # Botones Aceptar/Rechazar en la app del conductor. Al aceptar, M3 llama a
+      # POST /api/v1/ofertas/{oferta_id}/responder de M5, como dice el contrato de M5 v1.5.3.
+      # (M3 3.0.1 los esconde porque supone que el conductor responde directo en M5.)
+      M3_LEGACY_OFFERS_ENABLED: "true"
+      M5_TOKEN_SCOPE: m5:offers:respond
+      M5_RESPONSE_TIMEOUT_MS: "2000"
+      M3_M5_OFFER_ROLES: SERVICIO,solicitud-be
+      M3_SERVICE_READ_ROLES: SERVICIO,SCOPE_m3:drivers:read,ubicacion-be,solicitud-be,viajes-be
+      M4_BASE_URL: http://host.docker.internal:3000
+      M4_TOKEN_SCOPE: ""
+      M4_WORKER_ENABLED: "true"
+      M6_BASE_URL: http://host.docker.internal:3006
+      M6_TOKEN_SCOPE: ""
+      M6_SYNC_ENABLED: "false"
+      LOCATION_SIMULATOR_ENABLED: "true"
+      # Accesos del portal de M3: el mapa y la consola apuntan al entorno de M5.
+      M1_CONSOLE_URL: http://localhost:8081/admin/
+      M1_HEALTH_URL: http://host.docker.internal:8081/realms/ds-2026-realm/protocol/openid-connect/certs
+      M4_FRONT_URL: http://localhost:3005/mapa.html
+      M4_HEALTH_URL: http://host.docker.internal:3000/health/live
+    depends_on:
+      m3-postgres:
+        condition: service_healthy
+
+volumes:
+  m5_m3_postgres_data:

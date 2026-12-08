@@ -33,7 +33,7 @@ const { crearRouterRespuesta } = require("./respuesta/rutas");
 const { crearRouterConsulta, crearConsultasPrisma } = require("./respuesta/rutasConsulta");
 const { crearRouterSalud } = require("./comun/salud");
 const { construirIdentidad, autenticar, requerirRol, requerirScope } = require("./comun/autenticacion");
-const { obtenerTokenServicio } = require("./comun/tokenServicio");
+const { obtenerTokenServicio, crearObtenedorTokenServicio } = require("./comun/tokenServicio");
 const { crearClienteRedis, crearCacheOfertas, crearBloqueoDespacho } = require("./comun/redis");
 const { EstadoBusqueda, EstadoSolicitud, TipoEvento } = require("./comun/estados");
 const { validar } = require("./comun/validacion");
@@ -380,7 +380,12 @@ function crearDependencias(prisma, { redis } = {}) {
     ? crearClienteHttp({ baseUrl: process.env.M2_URL, tokenPorDefecto: obtenerTokenM2, timeoutMs: 3000, reintentos: 2, logger })
     : null;
   if (!m2) throw new Error("M2_URL debe configurarse para validar el estado de la cuenta antes del alta");
-  const m3 = crearClienteHttp({ baseUrl: process.env.M3_URL, tokenPorDefecto: process.env.M3_TOKEN, timeoutMs: 3000, reintentos: 2, logger });
+  // M3 real (M3-02) exige un token de servicio con rol solicitud-be: con M3_CLIENT_ID/M3_CLIENT_SECRET se
+  // pide uno a Keycloak y se renueva solo. M3_TOKEN fijo queda para el mock o para pruebas.
+  const tokenM3 = process.env.M3_TOKEN || (process.env.M3_CLIENT_ID && process.env.M3_CLIENT_SECRET
+    ? crearObtenedorTokenServicio({ clienteId: process.env.M3_CLIENT_ID, secreto: process.env.M3_CLIENT_SECRET })
+    : undefined);
+  const m3 = crearClienteHttp({ baseUrl: process.env.M3_URL, tokenPorDefecto: tokenM3, timeoutMs: 3000, reintentos: 2, logger });
   const m4 = crearClienteHttp({ baseUrl: process.env.M4_URL, tokenPorDefecto: process.env.M4_TOKEN, timeoutMs: 3000, reintentos: 2, logger });
   const m6 = crearClienteHttp({ baseUrl: process.env.M6_URL, tokenPorDefecto: process.env.M6_TOKEN, timeoutMs: 3000, reintentos: 2, logger });
   const m7 = process.env.M7_URL

@@ -58,4 +58,33 @@ function limpiarTokenServicio() {
   solicitudEnCurso = null;
 }
 
-module.exports = { obtenerTokenServicio, limpiarTokenServicio };
+// Token de servicio con un cliente propio (por ejemplo, el que usa M5 para llamar a M3 real).
+// Mismo comportamiento que obtenerTokenServicio, con su propia caché.
+function crearObtenedorTokenServicio({ clienteId, secreto }) {
+  if (!clienteId || !secreto) throw new Error("crearObtenedorTokenServicio: faltan clienteId y secreto.");
+  let cache = null;
+  let enCurso = null;
+  return async function obtenerToken() {
+    if (cache && cache.venceEn > Date.now() + 30_000) return cache.valor;
+    if (enCurso) return enCurso;
+    enCurso = (async () => {
+      const url = (process.env.KEYCLOAK_URL || "http://localhost:8080").replace(/\/$/, "");
+      const realm = encodeURIComponent(process.env.KEYCLOAK_REALM || "ds-2026-realm");
+      const respuesta = await fetch(`${url}/realms/${realm}/protocol/openid-connect/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams({ grant_type: "client_credentials", client_id: clienteId, client_secret: secreto }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!respuesta.ok) throw new Error(`Keycloak respondió HTTP ${respuesta.status} al pedir el token de ${clienteId}.`);
+      const cuerpo = await respuesta.json();
+      if (typeof cuerpo.access_token !== "string" || !cuerpo.access_token) throw new Error("Keycloak no devolvió access_token.");
+      const vidaMs = Math.max(1, Number(cuerpo.expires_in || 60) - 30) * 1000;
+      cache = { valor: cuerpo.access_token, venceEn: Date.now() + vidaMs };
+      return cache.valor;
+    })().finally(() => { enCurso = null; });
+    return enCurso;
+  };
+}
+
+module.exports = { obtenerTokenServicio, limpiarTokenServicio, crearObtenedorTokenServicio };

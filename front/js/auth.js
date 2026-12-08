@@ -4,7 +4,8 @@
     '/viaje-activo.html': 'clientes-be',
     '/solicitudes.html': 'solicitud-be',
     '/mapa.html': 'solicitud-be',
-    '/simulacion.html': 'solicitud-be'
+    '/simulacion.html': 'solicitud-be',
+    '/conductores.html': 'solicitud-be'
   };
   const hmRol = {
     'clientes-be': '/ventana-de-solicitud.html',

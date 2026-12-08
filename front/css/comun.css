@@ -53,3 +53,4 @@
 .main-content{padding-top:50px}
 .page-shell{padding-top:48px}
 @media(max-width:800px){.main-content,.page-shell{padding-top:14px}}
+.module-tag[data-modulo="M3"]{--tag-color:#1a9672}

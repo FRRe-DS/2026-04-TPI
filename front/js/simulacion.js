@@ -24,6 +24,10 @@
 
   function pintar(estado) {
     const cfg = estado.config || {};
+    const m3Real = estado.m3 === 'real';
+    $('m3-real-aviso').classList.toggle('visible', m3Real);
+    $('m3Modo').disabled = m3Real;
+    $('m3DemoraMs').disabled = m3Real;
     if (!editando) {
       $('m3Modo').value = cfg.m3Modo ?? 'aceptar';
       $('m3DemoraMs').value = cfg.m3DemoraMs ?? 0;

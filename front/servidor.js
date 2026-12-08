@@ -19,6 +19,13 @@ const KC_CLIENT_ID = process.env.KEYCLOAK_CLIENT_ID || '';
 // pasa por este BFF, que exige el token de Keycloak y el rol del encargado.
 const M4_URL = (process.env.M4_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
 const MOCKS_CONTROL_URL = (process.env.MOCKS_CONTROL_URL || 'http://127.0.0.1:3999').replace(/\/$/, '');
+// M3 real (M3-02). Solo se usa cuando el entorno arranca en modo M3 (arrancar-todo.bat m3), que define
+// M3_CLIENT_ID y M3_CLIENT_SECRET: con ellos el BFF pide un token de servicio con rol solicitud-be.
+const M3_URL = (process.env.M3_URL || 'http://127.0.0.1:3003').replace(/\/$/, '');
+const M3_FRONT_URL = process.env.M3_FRONT_URL || 'http://localhost:3003';
+const M3_CLIENT_ID = process.env.M3_CLIENT_ID || '';
+const M3_CLIENT_SECRET = process.env.M3_CLIENT_SECRET || '';
+let tokenM3Cache = null;
 const CAMPOS_SIMULACION = ['m3Modo', 'm3DemoraMs', 'm4SinConductores', 'm4Conflicto', 'm2Estado'];
 
 const MIME = {
@@ -166,6 +173,24 @@ async function servicioExterno(nombre, base, route, options = {}) {
   }
 
   return data;
+}
+
+async function obtenerTokenM3() {
+  if (tokenM3Cache && tokenM3Cache.venceEn > Date.now() + 30_000) return tokenM3Cache.valor;
+  const respuesta = await fetch(`${KC_URL}/realms/${encodeURIComponent(KC_REALM)}/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: M3_CLIENT_ID, client_secret: M3_CLIENT_SECRET }),
+    signal: AbortSignal.timeout(3000)
+  });
+  if (!respuesta.ok) {
+    const error = new Error(`Keycloak respondió HTTP ${respuesta.status} al pedir el token para M3.`);
+    error.statusCode = 502;
+    throw error;
+  }
+  const cuerpo = await respuesta.json();
+  tokenM3Cache = { valor: cuerpo.access_token, venceEn: Date.now() + Math.max(1, Number(cuerpo.expires_in || 60) - 30) * 1000 };
+  return tokenM3Cache.valor;
 }
 
 function mensajeAuth(codigo, rol) {
@@ -575,6 +600,37 @@ http.createServer(async (req, res) => {
     }
   }
 
+  // CONDUCTORES (M3 real): rol solicitud-be.
+  if (url.pathname.startsWith('/api/m3/')) {
+    const auth = await requireRole(req, 'solicitud-be');
+    if (auth.error) return json(res, auth.error, { error: mensajeAuth(auth.error, 'solicitud-be') });
+
+    if (req.method === 'GET' && url.pathname === '/api/m3/estado') {
+      let disponible = false;
+      try {
+        const r = await fetch(`${M3_URL}/health/live`, { signal: AbortSignal.timeout(1500) });
+        disponible = r.ok;
+      } catch {}
+      return json(res, 200, { configurado: Boolean(M3_CLIENT_ID && M3_CLIENT_SECRET), disponible, front_url: M3_FRONT_URL });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/m3/conductores') {
+      if (!M3_CLIENT_ID || !M3_CLIENT_SECRET) {
+        return json(res, 503, { error: 'M3 real no está configurado. Arrancá el entorno con: arrancar-todo.bat m3' });
+      }
+      try {
+        const token = await obtenerTokenM3();
+        const conductores = await servicioExterno('M3', M3_URL, '/api/v1/conductores', { headers: { Authorization: `Bearer ${token}` } });
+        return json(res, 200, { conductores: Array.isArray(conductores) ? conductores : [] });
+      } catch (error) {
+        if (error.statusCode === 401) tokenM3Cache = null;
+        return json(res, error.statusCode || 502, { error: error.message || 'No se pudo consultar M3.' });
+      }
+    }
+
+    return json(res, 404, { error: 'Ruta de M3 no encontrada.' });
+  }
+
   // SIMULACIÓN (mocks de M2, M3, M6, M7, M8 y M9): rol solicitud-be.
   // Usa el servidor de control de levantar-mocks.js: GET /estado, POST /config y POST /reset.
   if (url.pathname.startsWith('/api/simulacion/')) {
@@ -647,4 +703,5 @@ http.createServer(async (req, res) => {
   console.log(`API configurada: ${API_URL}`);
   console.log(`Keycloak: ${KC_URL}/realms/${KC_REALM} (cliente ${KC_CLIENT_ID})`);
   console.log(`M4 (mapa): ${M4_URL} · Control de mocks: ${MOCKS_CONTROL_URL}`);
+  console.log(`M3: ${M3_URL} (${M3_CLIENT_ID ? 'real, cliente ' + M3_CLIENT_ID : 'sin configurar: se usa el mock'})`);
 });

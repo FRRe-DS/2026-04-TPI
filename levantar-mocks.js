@@ -36,6 +36,9 @@ const CONFIG = Object.freeze({
   audience: process.env.JWT_AUDIENCE || "m5-g04",
   controlPort: Number(process.env.MOCK_CONTROL_PORT) || 3999,
   redisUrl: process.env.REDIS_URL || "redis://localhost:6379",
+  // MOCK_M3=real: M3 real (M3-02, ver integracion-m3.js) ocupa el puerto 3003. No se levanta el mock de M3
+  // ni se siembran conductores falsos en M4: los conductores salen de M3.
+  m3Real: String(process.env.MOCK_M3 || "").trim().toLowerCase() === "real",
 });
 
 const MODOS_M3 = new Set(["aceptar", "rechazar", "silencio", "alternar", "vencer"]);
@@ -849,6 +852,7 @@ async function manejarM9(req, res) {
 // ---------------------------------------------------------------------------
 function estadoPublico() {
   return {
+    m3: CONFIG.m3Real ? "real" : "simulado",
     config: {
       m3Modo: estado.m3Modo,
       m3DemoraMs: estado.m3DemoraMs,
@@ -991,7 +995,8 @@ async function sembrarConductoresM4(intento = 1) {
 // Arranque
 // ---------------------------------------------------------------------------
 crearServidor("M2", 8082, manejarM2);
-crearServidor("M3", 3003, manejarM3);
+if (CONFIG.m3Real) console.log("[M3] MOCK_M3=real: se usa M3 real en el puerto 3003; el mock de M3 no se levanta.");
+else crearServidor("M3", 3003, manejarM3);
 crearServidor("M4", 3004, manejarM4);
 crearServidor("M6", 3006, manejarM6);
 crearServidor("M7", 3007, manejarM7);
@@ -1002,4 +1007,4 @@ crearServidor("Control", CONFIG.controlPort, manejarControl);
 // La configuración de Keycloak se hace en segundo plano para no demorar el
 // arranque de los puertos. Si falla, se informa y se reintenta al pedir token.
 void asegurarKeycloak().catch(() => {});
-void sembrarConductoresM4();
+if (!CONFIG.m3Real) void sembrarConductoresM4();

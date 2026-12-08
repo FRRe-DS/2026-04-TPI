@@ -15,3 +15,7 @@ AGY/
 /summary.json
 /timeline.json
 /reviewed-smoke.json
+
+# Salida de los scripts de arranque locales
+/*.log
+/diagnostico.bat
