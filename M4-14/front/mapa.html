@@ -297,7 +297,7 @@ button:hover {
             <div class="estado">
                 <span><span class="punto">●</span> En vivo</span>
                 <span id="actualizado">Esperando datos...</span>
-                <label><input type="checkbox" id="demoVisual"> Modo demo</label>
+
             </div>
 
             <div class="total">
@@ -362,7 +362,6 @@ let verMotos = true;
 let centrado = false;
 let ultimosReales = [];
 let consultando = false;
-const demoVisual = document.getElementById('demoVisual');
 // Posiciones demo aleatorias, generadas una sola vez por carga.
 const simulados = Array.from({length: 9}, (_, i) => {
     const angulo = Math.random() * 2 * Math.PI;
@@ -376,9 +375,8 @@ const simulados = Array.from({length: 9}, (_, i) => {
     };
 });
 function renderizar() {
-    actualizarMapa([...ultimosReales, ...(demoVisual.checked ? simulados : [])]);
+    actualizarMapa([...ultimosReales, ...simulados]);
 }
-demoVisual.onchange = renderizar;
 
 function actualizarMapa(conductores) {
 
@@ -433,7 +431,7 @@ function actualizarMapa(conductores) {
         const dato = marcadores[id];
         if (c.simulado) {
             dato.marker.setOpacity(1);
-            if (!dato.marker.getPopup()) dato.marker.bindPopup('<span style="color:#64748b;font-size:12px">Demo · No despachable</span>');
+            if (!dato.marker.getPopup()) dato.marker.bindPopup('<span style="color:#64748b;font-size:12px">Simulado · No despachable</span>');
         }
 
         dato.marker.setLatLng([lat, lon]);
@@ -490,8 +488,7 @@ function actualizarMapa(conductores) {
 
     document.getElementById('actualizado').textContent =
         'Actualizado ahora';
-    document.getElementById('detalleDemo').textContent = demoVisual.checked
-        ? `${autos + motos - cantidadDemo} operativos · ${cantidadDemo} demo` : ''; 
+    document.getElementById('detalleDemo').textContent = `${autos + motos - cantidadDemo} operativos · ${cantidadDemo} simulados`; 
 }
 
 
@@ -543,6 +540,7 @@ async function actualizar() {
 }
 
 
+renderizar();
 actualizar();
 
 setInterval(actualizar, 2000);
