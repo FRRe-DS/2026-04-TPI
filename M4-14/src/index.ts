@@ -1070,56 +1070,37 @@ app.get('/health/ready', async (req: Request, res: Response): Promise<any> => {
 //ENDPOINT HTML
 app.get('/api/v1/conductores', async (req: Request, res: Response): Promise<any> => {
     try {
-        // Obtener conductores disponibles por tipo de vehículo
-        const [autos, motos] = await Promise.all([
-            trazarRedis('SMEMBERS', () => redisClient.smembers('conductores:disponibles:AUTO')),
-            trazarRedis('SMEMBERS', () => redisClient.smembers('conductores:disponibles:MOTO'))
-        ]);
-        
-        const candidatos = [
-            ...autos.map(id => ({ id, tipo: 'AUTO' })),
-            ...motos.map(id => ({ id, tipo: 'MOTO' }))
-        ];
-        
-        if (candidatos.length === 0) {
-            return res.status(200).json({
-                conductores: [],
-                generado_en: new Date().toISOString()
-            });
-        }
-
+        // El índice GEO es compartido con /conductores/cercanos. No usar los sets obsoletos.
+        const ids = await trazarRedis('ZRANGE', () => redisClient.zrange('conductores_geo', '0', '-1'));
         const pipe = redisClient.pipeline();
-        for (const c of candidatos) {
-            pipe.exists(`conductor:${c.id}:activo`);
-            pipe.exists(`conductor:${c.id}:reserva`);
-            pipe.geopos('conductores_geo', c.id);
+        for (const id of ids) {
+            pipe.hgetall(`conductor:${id}:ubicacion`);
+            pipe.hgetall(`conductor:${id}:estado`);
+            pipe.exists(`conductor:${id}:reserva`);
         }
-
-        const resultados = await trazarRedis('PIPELINE', () => pipe.exec()) ?? [];
-
-        const conductores: Array<{
-            conductor_id: string;
-            tipo_vehiculo: string;
-            longitud: number;
-            latitud: number;
-        }> = [];
-
-        for (let i = 0; i < candidatos.length; i++) {
-            const activo = resultados[i * 3]?.[1] === 1;
-            const reservado = resultados[i * 3 + 1]?.[1] === 1;
-            const posicion = resultados[i * 3 + 2]?.[1] as any[] | null;
-
-            // Validar disponibilidad y ubicación
-            if (!activo || reservado || !posicion?.[0]) continue;
-
-            const ubicacion = posicion[0];
-
-            conductores.push({
-                conductor_id: candidatos[i].id,
-                tipo_vehiculo: candidatos[i].tipo,
-                longitud: parseFloat(ubicacion[0]),
-                latitud: parseFloat(ubicacion[1])
-            });
+        const resultados = ids.length ? (await trazarRedis('PIPELINE', () => pipe.exec()) ?? []) : [];
+        const candidatos: Array<{id: string; latitud: number; longitud: number}> = [];
+        for (let i = 0; i < ids.length; i++) {
+            const [errUbic, ubic] = resultados[i * 3] ?? [null, {}];
+            const [errEstado, est] = resultados[i * 3 + 1] ?? [null, {}];
+            const [errReserva, reserva] = resultados[i * 3 + 2] ?? [null, 1];
+            if (errUbic || errEstado || errReserva) continue;
+            const u = (ubic ?? {}) as Record<string, string>;
+            const estado = (est ?? {}) as Record<string, string>;
+            if (!u.latitud || !u.longitud || estado.connected !== 'true' || estado.available !== 'true' || Number(reserva) !== 0) continue;
+            const latitud = Number(u.latitud), longitud = Number(u.longitud);
+            if (!Number.isFinite(latitud) || !Number.isFinite(longitud) || Math.abs(latitud) > 90 || Math.abs(longitud) > 180) continue;
+            candidatos.push({id: ids[i], latitud, longitud});
+        }
+        const conductores: Array<{conductor_id: string; tipo_vehiculo: string; latitud: number; longitud: number}> = [];
+        // Consultas acotadas para no saturar M3. Un 404 descarta mocks residuales.
+        for (let i = 0; i < candidatos.length; i += 20) {
+            const lote = candidatos.slice(i, i + 20);
+            const datos = await consultarConductoresM3(lote.map(c => c.id), req.id);
+            for (let j = 0; j < lote.length; j++) {
+                const tipo = ['AUTO', 'MOTO'].find(t => esConductorValidoEnM3(datos[j], t));
+                if (tipo) conductores.push({conductor_id: lote[j].id, tipo_vehiculo: tipo, latitud: lote[j].latitud, longitud: lote[j].longitud});
+            }
         }
 
         return res.status(200).json({
@@ -1129,8 +1110,8 @@ app.get('/api/v1/conductores', async (req: Request, res: Response): Promise<any>
     } catch (error) {
         logError(req, error);
         return sendProblem(req, res, {
-            status: 500,
-            title: 'Error interno',
+            status: error instanceof M3UnavailableError ? 503 : 500,
+            title: error instanceof M3UnavailableError ? 'Servicio no disponible' : 'Error interno',
             detail: 'No se pudo listar los conductores.',
         });
     }

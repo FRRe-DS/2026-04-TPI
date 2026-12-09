@@ -297,11 +297,13 @@ button:hover {
             <div class="estado">
                 <span><span class="punto">●</span> En vivo</span>
                 <span id="actualizado">Esperando datos...</span>
+                <label><input type="checkbox" id="demoVisual"> Modo demo</label>
             </div>
 
             <div class="total">
-                Total disponibles
+                Total disponibles en el mapa
                 <strong id="total">0</strong>
+                <small id="detalleDemo" style="font-size:11px; font-weight:400; color:inherit; opacity:.8"></small>
             </div>
 
             <div class="contadores">
@@ -358,11 +360,31 @@ const marcadores = {};
 let verAutos = true;
 let verMotos = true;
 let centrado = false;
+let ultimosReales = [];
+let consultando = false;
+const demoVisual = document.getElementById('demoVisual');
+// Posiciones demo aleatorias, generadas una sola vez por carga.
+const simulados = Array.from({length: 9}, (_, i) => {
+    const angulo = Math.random() * 2 * Math.PI;
+    const radio = Math.sqrt(Math.random());
+    return {
+        conductor_id: `demo-visual-${i + 1}`,
+        tipo_vehiculo: i < 4 ? 'AUTO' : 'MOTO',
+        latitud: -27.451 + 0.014 * radio * Math.cos(angulo),
+        longitud: -58.986 + 0.016 * radio * Math.sin(angulo),
+        simulado: true
+    };
+});
+function renderizar() {
+    actualizarMapa([...ultimosReales, ...(demoVisual.checked ? simulados : [])]);
+}
+demoVisual.onchange = renderizar;
 
 function actualizarMapa(conductores) {
 
     let autos = 0;
     let motos = 0;
+    let cantidadDemo = 0;
 
     const actuales = new Set();
 
@@ -383,8 +405,11 @@ function actualizarMapa(conductores) {
 
         actuales.add(id);
 
-        if (tipo === 'AUTO') autos++;
-        else motos++;
+        if ((tipo === 'AUTO' && verAutos) || (tipo === 'MOTO' && verMotos)) {
+            if (tipo === 'AUTO') autos++;
+            else motos++;
+            if (c.simulado) cantidadDemo++;
+        }
 
         const clase = tipo === 'AUTO' ? 'auto' : 'moto';
 
@@ -406,6 +431,10 @@ function actualizarMapa(conductores) {
         }
 
         const dato = marcadores[id];
+        if (c.simulado) {
+            dato.marker.setOpacity(1);
+            if (!dato.marker.getPopup()) dato.marker.bindPopup('<span style="color:#64748b;font-size:12px">Demo · No despachable</span>');
+        }
 
         dato.marker.setLatLng([lat, lon]);
 
@@ -461,6 +490,8 @@ function actualizarMapa(conductores) {
 
     document.getElementById('actualizado').textContent =
         'Actualizado ahora';
+    document.getElementById('detalleDemo').textContent = demoVisual.checked
+        ? `${autos + motos - cantidadDemo} operativos · ${cantidadDemo} demo` : ''; 
 }
 
 
@@ -468,6 +499,7 @@ function actualizarMapa(conductores) {
 document.getElementById('btnAutos').onclick = function () {
     verAutos = !verAutos;
     this.classList.toggle('activo', verAutos);
+    renderizar();
     actualizar();
 };
 
@@ -476,12 +508,15 @@ document.getElementById('btnAutos').onclick = function () {
 document.getElementById('btnMotos').onclick = function () {
     verMotos = !verMotos;
     this.classList.toggle('activo', verMotos);
+    renderizar();
     actualizar();
 };
 
 
 // CONSULTAR API
 async function actualizar() {
+    if (consultando) return;
+    consultando = true;
     try {
         const respuesta = await fetch('/api/v1/conductores');
 
@@ -491,14 +526,19 @@ async function actualizar() {
 
         const datos = await respuesta.json();
 
-        actualizarMapa(datos.conductores || []);
+        ultimosReales = datos.conductores || [];
+        renderizar();
 
     } catch (error) {
 
         console.error('Error al obtener conductores:', error);
+        ultimosReales = [];
+        renderizar();
 
         document.getElementById('actualizado').textContent =
             'Error de conexión';
+    } finally {
+        consultando = false;
     }
 }
 
